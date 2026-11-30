@@ -90,7 +90,7 @@ namespace SolarWorldERP.Forms
         private void frmShell_Load(object sender, EventArgs e)
         {
             // All role rules live in Permissions.cs. Nothing is decided here.
-            AddItem("Inbox", "inbox", Permissions.CanOpenInbox, null, () => new frmInbox());
+            AddItem("Inbox", "inbox", Permissions.CanOpenInbox, null, () => NewInbox());
             AddItem("Requests", "requests", Permissions.CanOpenRequests, null, () => new frmRequisitionList());
             AddItem("Purchasing", "purchasing", Permissions.CanOpenPurchasing,
                 Permissions.PurchasingIsViewOnly ? "View only" : null, () => new frmPurchasing());
@@ -131,6 +131,18 @@ namespace SolarWorldERP.Forms
             _content.Controls.Add(screen);
             screen.Show();
             _current = screen;
+        }
+
+        /// <summary>Creates the inbox and lets its buttons open other modules (for example "Revise & resubmit" opens Requests).</summary>
+        private Form NewInbox()
+        {
+            var inbox = new frmInbox();
+            inbox.OpenModuleRequested += name =>
+            {
+                // Do it after the click finishes, because opening a module closes the inbox.
+                if (_screens.ContainsKey(name)) BeginInvoke(new MethodInvoker(() => ShowModule(name)));
+            };
+            return inbox;
         }
 
         /// <summary>A simple "coming soon" screen so every rail button works from day one.</summary>

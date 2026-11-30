@@ -51,6 +51,7 @@
   <ItemGroup>
     <Compile Include="Data\Entities.cs" />
     <Compile Include="Data\ErpDataContext.cs" />
+    <Compile Include="Forms\ActionBar.cs" />
     <Compile Include="Forms\DocumentView.cs">
       <SubType>Component</SubType>
     </Compile>

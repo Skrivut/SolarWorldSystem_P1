@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -18,6 +19,13 @@ namespace SolarWorldERP.Forms
         private readonly InboxService _service = new InboxService();
         private readonly FlowLayoutPanel _list = new FlowLayoutPanel();
         private readonly DocumentService _documents = new DocumentService();
+        private readonly RequisitionService _requisitions = new RequisitionService();
+        private readonly PurchasingService _purchasing = new PurchasingService();
+        private readonly InventoryService _inventory = new InventoryService();
+        private readonly ActionBar _actions = new ActionBar();
+        /// <summary>Asks the main window to open another module, for example "Requests".</summary>
+        public event Action<string> OpenModuleRequested;
+        private string _notice;   // a short success message to show after an action
         private readonly DocumentView _detail = new DocumentView();
         private readonly Label _count = new Label();
         private readonly Label _warning = new Label();
@@ -41,8 +49,15 @@ namespace SolarWorldERP.Forms
             _detail.Dock = DockStyle.Fill;
             _detail.BackColor = Theme.Canvas;
 
+            // The right side: the action bar on top, the document below it
+            _actions.Dock = DockStyle.Top;
+            _actions.ActionCompleted += (s, e) => OnActionCompleted();
+            var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
+            right.Controls.Add(_detail);
+            right.Controls.Add(_actions);
+
             // Fill goes in first, then the edge controls
-            Controls.Add(_detail);
+            Controls.Add(right);
             Controls.Add(line);
             Controls.Add(left);
 
@@ -168,6 +183,7 @@ namespace SolarWorldERP.Forms
         {
             switch (g)
             {
+                case InboxGroup.NeedsRevision: return "Returned for Revision";
                 case InboxGroup.OwnerApprovals: return "Owner Approvals";
                 case InboxGroup.PendingDeliveries: return "Pending Deliveries";
                 case InboxGroup.ReadyForIssuance: return "Ready for Issuance";
@@ -179,6 +195,7 @@ namespace SolarWorldERP.Forms
 
         private void ShowDetail(InboxItem item)
         {
+            UpdateActions(item);
             if (item == null) { _detail.ShowMessage("Select a task from the inbox."); return; }
             try
             {
@@ -199,6 +216,91 @@ namespace SolarWorldERP.Forms
             {
                 _detail.ShowMessage("Could not open this task.\r\n" + ex.Message);
             }
+        }
+
+        // ----- Action buttons: which ones to show for the selected task, and what they do -----
+
+        private void UpdateActions(InboxItem item)
+        {
+            var list = new List<ActionDef>();
+            string crumb = "";
+            if (item != null)
+            {
+                string no = item.Title.Split(new[] { " \u00b7 " }, StringSplitOptions.None)[0];
+                crumb = "Inbox / " + GroupName(item.Group) + " / " + no;
+
+                if (item.Kind == "RF" && item.Group == InboxGroup.OwnerApprovals)
+                {
+                    if (Permissions.CanApproveRequisitions)
+                    {
+                        list.Add(Act("Reject", "danger", () => AskReason("Reject " + no, "Why is this requisition rejected? Staff will see the reason.",
+                            r => { _requisitions.Reject(item.Id, r); _notice = no + " rejected."; })));
+                        list.Add(Act("Return for revision", "ghost", () => AskReason("Return " + no, "What should staff change? They will see this note.",
+                            r => { _requisitions.ReturnForRevision(item.Id, r); _notice = no + " returned for revision."; })));
+                        list.Add(Act("Approve", "primary", () => Confirm("Approve " + no + "?",
+                            () => { _requisitions.Approve(item.Id); _notice = no + " approved."; })));
+                    }
+                    else if (Permissions.CanCancelRequisition)
+                    {
+                        list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? Reserved stock will be released.",
+                            () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
+                    }
+                }
+                else if (item.Kind == "RF" && item.Group == InboxGroup.NeedsRevision && Permissions.CanReviseRequisition)
+                {
+                    list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? It will be closed.",
+                        () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
+                    // The revise form lives in Requests, so this button takes you there.
+                    list.Add(Act("Revise & resubmit", "primary", () => { RequestModule("Requests"); return false; }));
+                }
+                else if (item.Kind == "PO" && item.Group == InboxGroup.OwnerApprovals && Permissions.CanApprovePurchaseOrders)
+                {
+                    list.Add(Act("Reject order", "danger", () => AskReason("Reject " + no, "Why is this purchase order rejected?",
+                        r => { _purchasing.Reject(item.Id, r); _notice = no + " rejected."; })));
+                    list.Add(Act("Approve order", "primary", () => Confirm("Approve " + no + " and send it to the supplier?",
+                        () => { _purchasing.Approve(item.Id); _notice = no + " approved and sent."; })));
+                }
+                else if (item.Kind == "RF" && item.Group == InboxGroup.ReadyForIssuance && Permissions.CanReleaseItems)
+                {
+                    list.Add(Act("Confirm release", "primary", () => Confirm("Release the items for " + no + " and deduct them from stock?",
+                        () => { _inventory.IssueRequisition(item.Id); _notice = "Items released for " + no + "."; })));
+                }
+            }
+            _actions.Set(crumb, list);
+        }
+
+        private void RequestModule(string name)
+        {
+            if (OpenModuleRequested != null) OpenModuleRequested(name);
+        }
+
+        private static ActionDef Act(string text, string style, Func<bool> run)
+        {
+            return new ActionDef { Text = text, Style = style, Run = run };
+        }
+
+        // Asks "are you sure?" and runs the action only if the answer is Yes.
+        private bool Confirm(string question, Action doIt)
+        {
+            if (MessageBox.Show(this, question, "SolarWorld ERP", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return false;
+            doIt();
+            return true;
+        }
+
+        // Asks for a reason and runs the action with it. Cancelling does nothing.
+        private bool AskReason(string title, string prompt, Action<string> doIt)
+        {
+            string reason = ReasonDialog.Ask(this, title, prompt);
+            if (reason == null) return false;
+            doIt(reason);
+            return true;
+        }
+
+        private void OnActionCompleted()
+        {
+            Reload();
+            if (_notice != null) { _actions.Notice(_notice); _notice = null; }
         }
 
         // ----- Actions -----
@@ -257,6 +359,9 @@ namespace SolarWorldERP.Forms
             {
                 case InboxGroup.ReadyForIssuance:
                     using (var b = new SolidBrush(Theme.Green)) g.FillEllipse(b, rect);
+                    break;
+                case InboxGroup.NeedsRevision:
+                    using (var b = new SolidBrush(Theme.Red)) g.FillEllipse(b, rect);
                     break;
                 case InboxGroup.PendingDeliveries:
                     using (var p = new Pen(Theme.Muted, 1.5f)) g.DrawEllipse(p, 25, 18, 6, 6);

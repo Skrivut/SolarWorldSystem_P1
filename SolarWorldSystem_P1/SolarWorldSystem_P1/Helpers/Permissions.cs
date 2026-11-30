@@ -33,6 +33,18 @@ namespace SolarWorldERP.Helpers
         /// <summary>Shows the "+ New request" button in the inbox. Staff create requests; the owner approves them.</summary>
         public static bool CanCreateRequisition { get { return IsStaff; } }
 
+        /// <summary>See and fix requisitions the owner returned for revision. Staff.</summary>
+        public static bool CanReviseRequisition { get { return IsStaff; } }
+
+        /// <summary>Approve, reject or return a submitted requisition. The owner only.</summary>
+        public static bool CanApproveRequisitions { get { return IsOwner; } }
+
+        /// <summary>Cancel a submitted requisition (staff). The owner rejects instead.</summary>
+        public static bool CanCancelRequisition { get { return IsStaff; } }
+
+        /// <summary>Release approved items to the requester and deduct the stock.</summary>
+        public static bool CanReleaseItems { get { return IsOwner || IsStaff; } }
+
         // ----- What a role may DO inside Purchasing -----
         /// <summary>Create a draft PO, submit it for approval, add or edit suppliers, cancel an order.</summary>
         public static bool CanPreparePurchaseOrders { get { return IsOwner || (IsStaff && !StaffPurchasingViewOnly); } }

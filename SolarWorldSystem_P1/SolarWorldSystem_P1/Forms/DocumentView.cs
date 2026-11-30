@@ -131,8 +131,22 @@ namespace SolarWorldERP.Forms
             RfStatus(_doc.Status, out statusText, out statusKind);
             Chip(g, draw, statusText, W - Pad, 24, statusKind, true);
 
-            // ----- Details -----
+            // ----- The owner's note, when the requisition was returned or cancelled -----
             y = 112;
+            if ((_doc.Status == "ReturnedForRevision" || _doc.Status == "Cancelled") && !string.IsNullOrWhiteSpace(_doc.Remarks))
+            {
+                bool returned = _doc.Status == "ReturnedForRevision";
+                var noteFlags = TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+                int noteH = TextRenderer.MeasureText(_doc.Remarks, Theme.Body, new Size(iw - 32, 0), noteFlags).Height;
+                int noteBox = 12 + 20 + noteH + 14;
+                Box(g, draw, Pad, y, iw, noteBox, returned ? Theme.AmberTint : Theme.RedTint);
+                Txt(g, draw, returned ? "Returned for revision" : "Cancelled", SmallBold, returned ? Theme.AmberText : Theme.Red, Pad + 16, y + 12, iw - 32);
+                if (draw)
+                    TextRenderer.DrawText(g, _doc.Remarks, Theme.Body, new Rectangle(Pad + 16, y + 34, iw - 32, noteH + 2), Theme.Ink, noteFlags);
+                y += noteBox + 18;
+            }
+
+            // ----- Details -----
             string[] labels = { "Requested by", "Project", "Created", "Stock rule" };
             string[] values =
             {

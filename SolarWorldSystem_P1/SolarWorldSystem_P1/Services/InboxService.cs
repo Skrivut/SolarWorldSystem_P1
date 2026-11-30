@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using SolarWorldERP.Helpers;
 using SolarWorldERP.Models;
 
 namespace SolarWorldERP.Services
@@ -8,6 +9,7 @@ namespace SolarWorldERP.Services
     /// <summary>The four groups shown in the Action Inbox, in display order.</summary>
     public enum InboxGroup
     {
+        NeedsRevision,       // RFs the owner sent back to staff (shown to staff)
         OwnerApprovals,      // RFs and purchase orders waiting for the owner's decision
         PendingDeliveries,   // pickups that are not finished (driver, then receiving report)
         ReadyForIssuance,    // approved RFs whose stock is fully reserved
@@ -61,11 +63,35 @@ namespace SolarWorldERP.Services
         public InboxResult GetInbox()
         {
             var result = new InboxResult();
+            if (Permissions.CanReviseRequisition)
+                result.Items.AddRange(Safe(NeedsRevision, result.Warnings, "Returned for revision"));
             result.Items.AddRange(Safe(OwnerApprovals, result.Warnings, "Owner approvals"));
             result.Items.AddRange(Safe(PendingDeliveries, result.Warnings, "Pending deliveries"));
             result.Items.AddRange(Safe(ReadyForIssuance, result.Warnings, "Ready for issuance"));
             result.Items.AddRange(Safe(LowStock, result.Warnings, "Low stock"));
             return result;
+        }
+
+        // Requisitions the owner returned, with the owner's reason as the subtitle.
+        private static List<InboxItem> NeedsRevision()
+        {
+            var items = new List<InboxItem>();
+            var service = new RequisitionService();
+            foreach (var rf in service.GetRequisitions("ReturnedForRevision"))
+            {
+                string reason = null;
+                try { reason = service.GetRequisition(rf.RfId).Remarks; } catch (Exception) { }
+                items.Add(new InboxItem
+                {
+                    Group = InboxGroup.NeedsRevision,
+                    Kind = "RF",
+                    Id = rf.RfId,
+                    Title = rf.RfNumber + " \u00b7 " + rf.ProjectName,
+                    Subtitle = string.IsNullOrWhiteSpace(reason) ? "Returned by the owner" : "Returned: " + reason,
+                    Since = rf.DateCreated
+                });
+            }
+            return Oldest(items);
         }
 
         // RFs that were submitted, and purchase orders that were submitted for approval.
