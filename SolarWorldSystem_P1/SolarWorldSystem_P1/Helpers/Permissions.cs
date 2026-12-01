@@ -36,6 +36,12 @@ namespace SolarWorldERP.Helpers
         /// <summary>See and fix requisitions the owner returned for revision. Staff.</summary>
         public static bool CanReviseRequisition { get { return IsStaff; } }
 
+        /// <summary>Cancel a pickup the driver has not started.</summary>
+        public static bool CanCancelPickup { get { return IsOwner || IsStaff; } }
+
+        /// <summary>Go to the receiving report for goods the driver delivered.</summary>
+        public static bool CanReceiveGoods { get { return IsOwner || IsStaff; } }
+
         /// <summary>Approve, reject or return a submitted requisition. The owner only.</summary>
         public static bool CanApproveRequisitions { get { return IsOwner; } }
 

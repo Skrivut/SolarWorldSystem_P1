@@ -28,6 +28,8 @@ namespace SolarWorldERP.Services
         public string Subtitle { get; set; }
         /// <summary>When the task started waiting. Null when it does not apply (low stock).</summary>
         public DateTime? Since { get; set; }
+        /// <summary>For deliveries: Pending, PickedUp or Delivered.</summary>
+        public string Status { get; set; }
 
         /// <summary>A short age for the right edge of the row: now, 5m, 3h, 2d.</summary>
         public string Age
@@ -153,7 +155,8 @@ namespace SolarWorldERP.Services
                     Id = d.DeliveryId,
                     Title = d.DeliveryNumber + " \u00b7 " + po,
                     Subtitle = text,
-                    Since = since
+                    Since = since,
+                    Status = d.Status
                 });
             }
             return Oldest(items);

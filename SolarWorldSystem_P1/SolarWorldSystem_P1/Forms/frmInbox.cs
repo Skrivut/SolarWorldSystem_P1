@@ -22,6 +22,7 @@ namespace SolarWorldERP.Forms
         private readonly RequisitionService _requisitions = new RequisitionService();
         private readonly PurchasingService _purchasing = new PurchasingService();
         private readonly InventoryService _inventory = new InventoryService();
+        private readonly DeliveryService _deliveries = new DeliveryService();
         private readonly ActionBar _actions = new ActionBar();
         /// <summary>Asks the main window to open another module, for example "Requests".</summary>
         public event Action<string> OpenModuleRequested;
@@ -252,6 +253,15 @@ namespace SolarWorldERP.Forms
                         () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
                     // The revise form lives in Requests, so this button takes you there.
                     list.Add(Act("Revise & resubmit", "primary", () => { RequestModule("Requests"); return false; }));
+                }
+                else if (item.Kind == "Delivery" && item.Group == InboxGroup.PendingDeliveries)
+                {
+                    // The driver's steps (picked up, delivered) stay in the Delivery module.
+                    if (item.Status == "Pending" && Permissions.CanCancelPickup)
+                        list.Add(Act("Cancel pickup", "danger", () => Confirm("Cancel the pickup " + no + "?",
+                            () => { _deliveries.Cancel(item.Id); _notice = no + " cancelled."; })));
+                    if (item.Status == "Delivered" && Permissions.CanReceiveGoods)
+                        list.Add(Act("Receive goods", "primary", () => { RequestModule("Delivery"); return false; }));
                 }
                 else if (item.Kind == "PO" && item.Group == InboxGroup.OwnerApprovals && Permissions.CanApprovePurchaseOrders)
                 {
