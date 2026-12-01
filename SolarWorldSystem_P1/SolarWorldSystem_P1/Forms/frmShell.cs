@@ -91,7 +91,7 @@ namespace SolarWorldERP.Forms
         {
             // All role rules live in Permissions.cs. Nothing is decided here.
             AddItem("Inbox", "inbox", Permissions.CanOpenInbox, null, () => NewInbox());
-            AddItem("Requests", "requests", Permissions.CanOpenRequests, null, () => new frmRequisitionList());
+            AddItem("Requests", "requests", Permissions.CanOpenRequests, null, () => new frmRequests());
             AddItem("Purchasing", "purchasing", Permissions.CanOpenPurchasing,
                 Permissions.PurchasingIsViewOnly ? "View only" : null, () => new frmPurchasing());
             AddItem("Delivery", "delivery", Permissions.CanOpenDelivery, null, () => new frmDelivery());
