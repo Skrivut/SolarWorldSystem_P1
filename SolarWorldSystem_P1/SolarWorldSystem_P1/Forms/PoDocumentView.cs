@@ -149,6 +149,12 @@ namespace SolarWorldERP.Forms
             PaperDraw.Txt(g, draw, "Pickup address", Theme.Small, Theme.Muted, Pad, y, iw);
             PaperDraw.Txt(g, draw, string.IsNullOrWhiteSpace(_doc.SupplierAddress) ? "Not set" : _doc.SupplierAddress, Theme.Body, Theme.Ink, Pad, y + 18, iw);
             y += 52;
+            if (_doc.Status != "Cancelled" && !string.IsNullOrWhiteSpace(_doc.Remarks))
+            {
+                PaperDraw.Txt(g, draw, "Reason", Theme.Small, Theme.Muted, Pad, y, iw);
+                PaperDraw.Txt(g, draw, _doc.Remarks, Theme.Body, Theme.Ink, Pad, y + 18, iw);
+                y += 52;
+            }
             PaperDraw.Line(g, draw, Pad, W - Pad, y);
             y += 12;
 

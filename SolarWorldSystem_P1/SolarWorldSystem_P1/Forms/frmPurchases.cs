@@ -13,7 +13,7 @@ namespace SolarWorldERP.Forms
     /// The Purchasing module: every purchase order in a list on the left (grouped by status, with a filter and search),
     /// and the selected order as a document on the right, with its action buttons.
     /// It is built in code (no designer file) and reuses the Inbox's row, action bar and reason dialog.
-    /// Preparing a new order still uses the original purchasing form, opened as a pop-up.
+    /// "+ New order" opens the new-order dialog (frmNewOrder).
     /// </summary>
     public class frmPurchases : Form
     {
@@ -331,11 +331,14 @@ namespace SolarWorldERP.Forms
             }
         }
 
-        /// <summary>Opens the original purchasing form to prepare a new order, then refreshes the list.</summary>
+        /// <summary>Opens the new-order dialog, then refreshes the list and selects the new order.</summary>
         private void NewOrder()
         {
-            using (var form = new frmPurchasing())
+            using (var form = new frmNewOrder())
+            {
                 form.ShowDialog(this);
+                if (form.CreatedOrderId.HasValue) _selectedId = form.CreatedOrderId;
+            }
             Reload();
         }
     }
