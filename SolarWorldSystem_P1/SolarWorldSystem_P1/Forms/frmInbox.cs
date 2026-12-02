@@ -28,6 +28,8 @@ namespace SolarWorldERP.Forms
         public event Action<string> OpenModuleRequested;
         private string _notice;   // a short success message to show after an action
         private readonly DocumentView _detail = new DocumentView();
+        private readonly PurchaseDocumentService _poDocuments = new PurchaseDocumentService();
+        private readonly PoDocumentView _poDetail = new PoDocumentView();
         private readonly Label _count = new Label();
         private readonly Label _warning = new Label();
         private string _selectedKey;   // "RF:12", so the same task stays selected after a refresh
@@ -54,7 +56,11 @@ namespace SolarWorldERP.Forms
             _actions.Dock = DockStyle.Top;
             _actions.ActionCompleted += (s, e) => OnActionCompleted();
             var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
+            _poDetail.Dock = DockStyle.Fill;
+            _poDetail.BackColor = Theme.Canvas;
+            _poDetail.Visible = false;
             right.Controls.Add(_detail);
+            right.Controls.Add(_poDetail);
             right.Controls.Add(_actions);
 
             // Fill goes in first, then the edge controls
@@ -197,27 +203,44 @@ namespace SolarWorldERP.Forms
         private void ShowDetail(InboxItem item)
         {
             UpdateActions(item);
-            if (item == null) { _detail.ShowMessage("Select a task from the inbox."); return; }
+            if (item == null) { ShowRf(); _detail.ShowMessage("Select a task from the inbox."); return; }
             try
             {
                 if (item.Kind == "Item")
                 {
+                    ShowRf();
                     _detail.ShowMessage(item.Title + "\r\n" + item.Subtitle + "\r\n\r\nUse Inventory to check this stock, or Purchasing to prepare an order.");
                     return;
                 }
-                int? rfId = _documents.FindRfId(item.Kind, item.Id);
-                if (!rfId.HasValue)
+                if (item.Kind == "PO" || item.Kind == "Delivery")
                 {
-                    _detail.ShowMessage("This purchase order is not linked to a requisition.");
+                    // Purchase orders and deliveries show the purchase order, with or without a requisition.
+                    int? poId = _poDocuments.FindPurchaseOrderId(item.Kind, item.Id);
+                    if (poId.HasValue)
+                    {
+                        ShowPo();
+                        _poDetail.ShowDocument(_poDocuments.GetPurchaseOrderDocument(poId.Value));
+                        return;
+                    }
+                    ShowRf();
+                    _detail.ShowMessage("This task is not linked to a purchase order.");
                     return;
                 }
+                int? rfId = _documents.FindRfId(item.Kind, item.Id);
+                ShowRf();
+                if (!rfId.HasValue) { _detail.ShowMessage("This task is not linked to a requisition."); return; }
                 _detail.ShowDocument(_documents.GetRequisitionDocument(rfId.Value));
             }
             catch (Exception ex)
             {
+                ShowRf();
                 _detail.ShowMessage("Could not open this task.\r\n" + ex.Message);
             }
         }
+
+        // Only one of the two document views is visible at a time.
+        private void ShowRf() { _poDetail.Visible = false; _detail.Visible = true; }
+        private void ShowPo() { _detail.Visible = false; _poDetail.Visible = true; }
 
         // ----- Action buttons: which ones to show for the selected task, and what they do -----
 
