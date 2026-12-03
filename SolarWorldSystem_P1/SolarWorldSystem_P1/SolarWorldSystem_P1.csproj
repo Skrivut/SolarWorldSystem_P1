@@ -61,6 +61,9 @@
     <Compile Include="Forms\frmApproval.Designer.cs">
       <DependentUpon>frmApproval.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\frmDeliveries.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmDelivery.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -99,6 +102,9 @@
     </Compile>
     <Compile Include="Forms\frmPurchasing.Designer.cs">
       <DependentUpon>frmPurchasing.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\frmReceive.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmRequests.cs">
       <SubType>Form</SubType>

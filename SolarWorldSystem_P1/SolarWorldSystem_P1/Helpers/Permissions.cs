@@ -14,6 +14,9 @@ namespace SolarWorldERP.Helpers
         private static bool IsOwner { get { return Session.Role == "Owner"; } }
         private static bool IsStaff { get { return Session.Role == "Staff"; } }
 
+        /// <summary>True when the logged-in user is the driver (used to show the simple pickup card).</summary>
+        public static bool IsDriver { get { return Session.Role == "Driver"; } }
+
         /// <summary>
         /// false (default) = staff PREPARE purchase orders (create a draft, submit it, manage suppliers, cancel)
         ///                   and the owner DECIDES (approve or reject). This is how the system works today.
@@ -35,6 +38,9 @@ namespace SolarWorldERP.Helpers
 
         /// <summary>See and fix requisitions the owner returned for revision. Staff.</summary>
         public static bool CanReviseRequisition { get { return IsStaff; } }
+
+        /// <summary>Mark a pickup as picked up or delivered. The driver does these steps.</summary>
+        public static bool CanDoPickups { get { return IsDriver; } }
 
         /// <summary>Cancel a pickup the driver has not started.</summary>
         public static bool CanCancelPickup { get { return IsOwner || IsStaff; } }
