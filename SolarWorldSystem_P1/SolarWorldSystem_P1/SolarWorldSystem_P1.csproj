@@ -51,11 +51,18 @@
   <ItemGroup>
     <Compile Include="Data\Entities.cs" />
     <Compile Include="Data\ErpDataContext.cs" />
+    <Compile Include="Forms\ActionBar.cs" />
+    <Compile Include="Forms\DocumentView.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Forms\frmApproval.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmApproval.Designer.cs">
       <DependentUpon>frmApproval.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\frmDeliveries.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmDelivery.cs">
       <SubType>Form</SubType>
@@ -63,11 +70,17 @@
     <Compile Include="Forms\frmDelivery.Designer.cs">
       <DependentUpon>frmDelivery.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\frmInbox.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmInventory.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmInventory.Designer.cs">
       <DependentUpon>frmInventory.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\frmItemEdit.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmLogin.cs">
       <SubType>Form</SubType>
@@ -81,11 +94,23 @@
     <Compile Include="Forms\frmMain.Designer.cs">
       <DependentUpon>frmMain.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\frmNewOrder.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\frmPurchases.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmPurchasing.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmPurchasing.Designer.cs">
       <DependentUpon>frmPurchasing.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\frmReceive.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\frmRequests.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\frmRequisition.cs">
       <SubType>Form</SubType>
@@ -99,15 +124,37 @@
     <Compile Include="Forms\frmRequisitionList.Designer.cs">
       <DependentUpon>frmRequisitionList.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\frmShell.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\frmStock.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\frmThemePreview.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ItemDocumentView.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\PoDocumentView.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\RequisitionActions.cs" />
     <Compile Include="Helpers\PasswordHelper.cs" />
+    <Compile Include="Helpers\Permissions.cs" />
     <Compile Include="Helpers\Session.cs" />
+    <Compile Include="Helpers\Theme.cs" />
     <Compile Include="Models\RequisitionDtos.cs" />
     <Compile Include="Models\RfStatus.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\AuthService.cs" />
     <Compile Include="Services\DeliveryService.cs" />
+    <Compile Include="Services\DocumentService.cs" />
+    <Compile Include="Services\InboxService.cs" />
     <Compile Include="Services\InventoryService.cs" />
+    <Compile Include="Services\ItemDocumentService.cs" />
+    <Compile Include="Services\PurchaseDocumentService.cs" />
     <Compile Include="Services\PurchasingService.cs" />
     <Compile Include="Services\RequisitionService.cs" />
     <EmbeddedResource Include="Forms\frmRequisitionList.resx">

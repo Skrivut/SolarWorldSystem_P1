@@ -134,9 +134,10 @@ namespace SolarWorldERP.Forms
 
         private void ShowSupplierAddress()
         {
-            if (cboSupplier.SelectedValue == null) { txtSupplierAddress.Clear(); return; }
+            // SelectedValue is a whole item while the list is still being bound; only use it once it is a real id.
+            if (!(cboSupplier.SelectedValue is int)) { txtSupplierAddress.Clear(); return; }
             string address;
-            txtSupplierAddress.Text = _supplierAddresses.TryGetValue(Convert.ToInt32(cboSupplier.SelectedValue), out address) ? address : "";
+            txtSupplierAddress.Text = _supplierAddresses.TryGetValue((int)cboSupplier.SelectedValue, out address) ? address : "";
         }
 
         // ---- Order list events ----
