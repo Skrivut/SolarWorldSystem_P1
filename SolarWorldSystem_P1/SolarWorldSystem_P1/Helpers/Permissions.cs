@@ -42,6 +42,9 @@ namespace SolarWorldERP.Helpers
         /// <summary>Mark a pickup as picked up or delivered. The driver does these steps.</summary>
         public static bool CanDoPickups { get { return IsDriver; } }
 
+        /// <summary>Add or change stock items (name, unit, tag, reorder point ...).</summary>
+        public static bool CanEditItems { get { return IsOwner || IsStaff; } }
+
         /// <summary>Cancel a pickup the driver has not started.</summary>
         public static bool CanCancelPickup { get { return IsOwner || IsStaff; } }
 

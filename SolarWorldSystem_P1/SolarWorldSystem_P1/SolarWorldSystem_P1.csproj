@@ -79,6 +79,9 @@
     <Compile Include="Forms\frmInventory.Designer.cs">
       <DependentUpon>frmInventory.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\frmItemEdit.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmLogin.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -124,8 +127,14 @@
     <Compile Include="Forms\frmShell.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\frmStock.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmThemePreview.cs">
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\ItemDocumentView.cs">
+      <SubType>Component</SubType>
     </Compile>
     <Compile Include="Forms\PoDocumentView.cs">
       <SubType>Component</SubType>
@@ -144,6 +153,7 @@
     <Compile Include="Services\DocumentService.cs" />
     <Compile Include="Services\InboxService.cs" />
     <Compile Include="Services\InventoryService.cs" />
+    <Compile Include="Services\ItemDocumentService.cs" />
     <Compile Include="Services\PurchaseDocumentService.cs" />
     <Compile Include="Services\PurchasingService.cs" />
     <Compile Include="Services\RequisitionService.cs" />

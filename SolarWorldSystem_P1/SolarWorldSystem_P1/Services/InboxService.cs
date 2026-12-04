@@ -30,6 +30,8 @@ namespace SolarWorldERP.Services
         public DateTime? Since { get; set; }
         /// <summary>For deliveries: Pending, PickedUp or Delivered.</summary>
         public string Status { get; set; }
+        /// <summary>Optional text for the right edge of the row. When empty, the age (5m, 3h, 2d) is shown.</summary>
+        public string RightText { get; set; }
 
         /// <summary>A short age for the right edge of the row: now, 5m, 3h, 2d.</summary>
         public string Age
@@ -195,7 +197,8 @@ namespace SolarWorldERP.Services
                     Id = i.ItemId,
                     Title = i.ItemName,
                     Subtitle = "Available " + i.QtyAvailable + " \u00b7 reorder point " + i.ReorderPoint + (i.IsScarce ? " \u00b7 scarce" : ""),
-                    Since = null
+                    Since = null,
+                    Status = i.IsScarce ? "Scarce" : "Normal"
                 });
             return items;
         }

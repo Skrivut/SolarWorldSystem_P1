@@ -37,9 +37,15 @@ namespace SolarWorldERP.Forms
         private List<Supplier> _suppliers = new List<Supplier>();
         private bool _loading;
         private int _lastPurpose;
+        private int? _prefillItemId;
+        private int _prefillQty = 1;
+        private List<ItemChoice> _itemChoices = new List<ItemChoice>();
 
         /// <summary>The id of the order that was created, or null if the user cancelled.</summary>
         public int? CreatedOrderId { get; private set; }
+
+        /// <summary>Starts the dialog as a stock replenishment with this item and quantity already added. Call before showing it.</summary>
+        public void Prefill(int itemId, int qty) { _prefillItemId = itemId; _prefillQty = qty; }
 
         private class LineTag { public int ItemId; public int Max; }
         private class ItemChoice { public Item Item { get; set; } public string Text { get; set; } }
@@ -209,6 +215,7 @@ namespace SolarWorldERP.Forms
                 var items = _purchasing.GetItems().OrderBy(i => i.ItemName)
                             .Select(i => new ItemChoice { Item = i, Text = i.ItemCode + " - " + i.ItemName }).ToList();
                 _item.DataSource = items;
+                _itemChoices = items;
                 var rfs = _purchasing.GetRequisitionsWithShortage()
                           .Select(r => new RfChoice { Rf = r, Text = r.RfNumber + " \u00b7 " + r.ProjectName + " (" + r.TotalShort + " short)" }).ToList();
                 _rf.DataSource = rfs;
@@ -227,6 +234,17 @@ namespace SolarWorldERP.Forms
             ApplyPurpose();
             OnSupplierChanged();
             RecalcTotal();
+
+            if (_prefillItemId.HasValue)
+            {
+                int index = _itemChoices.FindIndex(c => c.Item.ItemId == _prefillItemId.Value);
+                if (index >= 0)
+                {
+                    _item.SelectedIndex = index;
+                    _qty.Value = Math.Min(_qty.Maximum, Math.Max(_qty.Minimum, _prefillQty));
+                    AddItem();
+                }
+            }
         }
 
         private void LoadSuppliers(int? selectId)

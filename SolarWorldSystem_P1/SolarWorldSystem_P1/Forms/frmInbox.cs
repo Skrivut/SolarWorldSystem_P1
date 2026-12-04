@@ -286,6 +286,15 @@ namespace SolarWorldERP.Forms
                     if (item.Status == "Delivered" && Permissions.CanReceiveGoods)
                         list.Add(Act("Receive goods", "primary", () => { RequestModule("Delivery"); return false; }));
                 }
+                else if (item.Kind == "Item" && item.Group == InboxGroup.LowStock && item.Status == "Scarce" && Permissions.CanPreparePurchaseOrders)
+                {
+                    list.Add(Act("Prepare order", "primary", () =>
+                    {
+                        if (ReplenishHelper.Open(this, item.Id) == null) return false;
+                        _notice = "Draft order created. Find it in Purchasing.";
+                        return true;
+                    }));
+                }
                 else if (item.Kind == "PO" && item.Group == InboxGroup.OwnerApprovals && Permissions.CanApprovePurchaseOrders)
                 {
                     list.Add(Act("Reject order", "danger", () => AskReason("Reject " + no, "Why is this purchase order rejected?",
@@ -407,7 +416,7 @@ namespace SolarWorldERP.Forms
             var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.Left;
             TextRenderer.DrawText(g, Item.Title, Theme.Bold, new Rectangle(44, 8, Width - 44 - 64, 20), Theme.Ink, flags);
             TextRenderer.DrawText(g, Item.Subtitle, Theme.Small, new Rectangle(44, 30, Width - 44 - 24, 18), Theme.Muted, flags);
-            TextRenderer.DrawText(g, Item.Age, Theme.Small, new Rectangle(Width - 64, 8, 48, 20), Theme.Muted,
+            TextRenderer.DrawText(g, Item.RightText ?? Item.Age, Theme.Small, new Rectangle(Width - 64, 8, 48, 20), Theme.Muted,
                                   TextFormatFlags.Right | TextFormatFlags.NoPrefix);
         }
     }

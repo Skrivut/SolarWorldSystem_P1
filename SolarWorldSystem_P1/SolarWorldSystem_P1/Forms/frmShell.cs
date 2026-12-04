@@ -95,7 +95,7 @@ namespace SolarWorldERP.Forms
             AddItem("Purchasing", "purchasing", Permissions.CanOpenPurchasing,
                 Permissions.PurchasingIsViewOnly ? "View only" : null, () => new frmPurchases());
             AddItem("Delivery", "delivery", Permissions.CanOpenDelivery, null, () => new frmDeliveries());
-            AddItem("Inventory", "inventory", Permissions.CanOpenInventory, null, () => new frmInventory());
+            AddItem("Inventory", "inventory", Permissions.CanOpenInventory, null, () => new frmStock());
 
             Text = "SolarWorld ERP - " + Session.FullName + " (" + Session.Role + ")";
 
