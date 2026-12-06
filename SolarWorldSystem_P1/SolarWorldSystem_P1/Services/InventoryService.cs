@@ -29,6 +29,13 @@ namespace SolarWorldERP.Services
         public bool IsLowStock { get; set; }
     }
 
+    /// <summary>Outcome of releasing an RF: the signed issuance slip number and any auto-drafted replenishment POs.</summary>
+    public class IssueResult
+    {
+        public string IsNumber { get; set; }
+        public List<string> ReplenishmentPos { get; set; } = new List<string>();
+    }
+
     /// <summary>
     /// Business logic for viewing, searching, and managing inventory stock levels.
     /// </summary>
@@ -210,7 +217,7 @@ namespace SolarWorldERP.Services
         {
             using (var db = new ErpDataContext())
             {
-                var openStatuses = new[] { "Draft", "Ordered", "PartiallyReceived" };
+                var openStatuses = new[] { "Draft", "PendingApproval", "Ordered", "PartiallyReceived" };
 
                 return (from l in db.PurchaseOrderLines
                         join o in db.PurchaseOrders on l.PurchaseOrderId equals o.PurchaseOrderId
@@ -222,6 +229,33 @@ namespace SolarWorldERP.Services
                             IncomingQty = g.Sum(x => x.QtyOrdered - x.QtyReceived)
                         })
                         .ToDictionary(x => x.ItemId, x => x.IncomingQty);
+            }
+        }
+
+        /// <summary>
+        /// Returns requisitions that are Approved or PendingFulfillment and have zero remaining shortage (truly ready to issue).
+        /// </summary>
+        public List<RfListRow> GetReadyToIssueRequisitions()
+        {
+            using (var db = new ErpDataContext())
+            {
+                var issuableStatuses = new[] { "Approved", "PendingFulfillment" };
+
+                return db.Requisitions
+                    .Where(r => issuableStatuses.Contains(r.Status)
+                                && db.RequisitionItems.Any(l => l.RfId == r.RfId)
+                                && !db.RequisitionItems.Any(l => l.RfId == r.RfId && l.QtyShortage > 0))
+                    .OrderByDescending(r => r.DateCreated)
+                    .Select(r => new RfListRow
+                    {
+                        RfId = r.RfId,
+                        RfNumber = r.RfNumber,
+                        ProjectName = r.ProjectName,
+                        RequestedBy = r.RequestedBy,
+                        DateCreated = r.DateCreated,
+                        Status = r.Status
+                    })
+                    .ToList();
             }
         }
         /// <summary>
@@ -250,11 +284,55 @@ namespace SolarWorldERP.Services
         }
 
         /// <summary>
-        /// Issues reserved stock for an Approved or PendingFulfillment requisition:
-        /// deducts QtyReserved from QtyOnHand and QtyReserved, zeroes line QtyReserved,
-        /// and sets Requisition.Status to "Fulfilled" in one serializable transaction.
+        /// Prepares an Issuance Slip (IS-YYYY-NNNN) for a requisition that is ready for issuance.
+        /// If a slip is already prepared, returns it without creating a duplicate.
         /// </summary>
+        public IssuanceSlip PrepareIssuanceSlip(int rfId, string remarks = null)
+        {
+            RequireRole("Staff", "Owner");
+
+            var options = new TransactionOptions { IsolationLevel = System.Transactions.IsolationLevel.Serializable };
+            using (var scope = new TransactionScope(TransactionScopeOption.Required, options))
+            using (var db = new ErpDataContext())
+            {
+                var rf = db.Requisitions.SingleOrDefault(r => r.RfId == rfId);
+                if (rf == null) throw new InvalidOperationException("Requisition not found.");
+                if (rf.Status != "Approved" && rf.Status != "PendingFulfillment")
+                    throw new InvalidOperationException(rf.RfNumber + " is not ready for issuance (" + rf.Status + ").");
+                if (db.RequisitionItems.Any(l => l.RfId == rfId && l.QtyShortage > 0))
+                    throw new InvalidOperationException(rf.RfNumber + " still has unfulfilled item shortages.");
+
+                var existing = db.IssuanceSlips.FirstOrDefault(s => s.RfId == rfId);
+                if (existing != null) return existing;
+
+                var slip = new IssuanceSlip
+                {
+                    IsNumber = NextIsNumber(db),
+                    RfId = rfId,
+                    PreparedBy = Session.UserName,
+                    DatePrepared = DateTime.Now,
+                    Status = "Prepared",
+                    Remarks = string.IsNullOrWhiteSpace(remarks) ? null : remarks.Trim()
+                };
+                db.IssuanceSlips.InsertOnSubmit(slip);
+                db.SubmitChanges();
+                scope.Complete();
+                return slip;
+            }
+        }
+
+        /// <summary>Legacy overload used by older forms.</summary>
         public void IssueRequisition(int rfId)
+        {
+            IssueWithSlip(rfId, null, null);
+        }
+
+        /// <summary>
+        /// Completes issuance against a signed Issuance Slip: deducts QtyReserved from QtyOnHand and QtyReserved,
+        /// marks the slip Signed, closes the RF as Fulfilled, and auto-drafts replenishment POs for scarce items
+        /// that drop to or below their reorder point.
+        /// </summary>
+        public IssueResult IssueWithSlip(int rfId, string signedBy, string remarks)
         {
             RequireRole("Staff", "Owner");
 
@@ -280,6 +358,7 @@ namespace SolarWorldERP.Services
                         throw new InvalidOperationException(
                             rf.RfNumber + " still has unfulfilled item shortages and cannot be issued yet.");
 
+                    var issuedItems = new List<Item>();
                     foreach (var line in lines)
                     {
                         if (line.QtyReserved <= 0) continue;
@@ -288,7 +367,6 @@ namespace SolarWorldERP.Services
                         if (item == null)
                             throw new InvalidOperationException("Referenced inventory item not found.");
 
-
                         if (item.QtyOnHand < line.QtyReserved || item.QtyReserved < line.QtyReserved)
                             throw new InvalidOperationException(
                                 "Insufficient stock on hand or reserved quantity for " + item.ItemName + ".");
@@ -296,12 +374,65 @@ namespace SolarWorldERP.Services
                         item.QtyOnHand -= line.QtyReserved;
                         item.QtyReserved -= line.QtyReserved;
                         line.QtyReserved = 0;
+                        issuedItems.Add(item);
                     }
 
+                    var slip = db.IssuanceSlips.FirstOrDefault(s => s.RfId == rfId);
+                    if (slip == null)
+                    {
+                        slip = new IssuanceSlip
+                        {
+                            IsNumber = NextIsNumber(db),
+                            RfId = rfId,
+                            PreparedBy = Session.UserName,
+                            DatePrepared = DateTime.Now,
+                            Status = "Signed"
+                        };
+                        db.IssuanceSlips.InsertOnSubmit(slip);
+                    }
+                    slip.Status = "Signed";
+                    slip.SignedBy = string.IsNullOrWhiteSpace(signedBy) ? rf.RequestedBy : signedBy.Trim();
+                    slip.DateSigned = DateTime.Now;
+                    if (!string.IsNullOrWhiteSpace(remarks))
+                        slip.Remarks = remarks.Trim().Length <= 255 ? remarks.Trim() : remarks.Trim().Substring(0, 255);
 
                     rf.Status = RfStatus.Fulfilled.ToString();
                     db.SubmitChanges();
+
+                    // Reorder point check (PDF page 4): raise low-stock alert & draft bulk replenishment PO for scarce items.
+                    var result = new IssueResult { IsNumber = slip.IsNumber };
+                    var openStatuses = new[] { "Draft", "PendingApproval", "Ordered", "PartiallyReceived" };
+                    foreach (var item in issuedItems.Distinct())
+                    {
+                        int available = Math.Max(0, item.QtyOnHand - item.QtyReserved);
+                        if (available > item.ReorderPoint || !item.IsScarce || item.MaxStockLevel <= 0) continue;
+
+                        int incoming = (from pl in db.PurchaseOrderLines
+                                        join o in db.PurchaseOrders on pl.PurchaseOrderId equals o.PurchaseOrderId
+                                        where pl.ItemId == item.ItemId && openStatuses.Contains(o.Status) && pl.QtyOrdered > pl.QtyReceived
+                                        select (int?)(pl.QtyOrdered - pl.QtyReceived)).Sum() ?? 0;
+
+                        int needed = item.MaxStockLevel - available - incoming;
+                        if (needed <= 0) continue;
+
+                        bool alreadyOpen = (from pl in db.PurchaseOrderLines
+                                            join o in db.PurchaseOrders on pl.PurchaseOrderId equals o.PurchaseOrderId
+                                            where pl.ItemId == item.ItemId && openStatuses.Contains(o.Status)
+                                            select o.PurchaseOrderId).Any();
+                        if (alreadyOpen) continue;
+
+                        var po = PurchasingService.CreateAutoDraftPo(
+                            db,
+                            null,
+                            "PendingApproval",
+                            "Low-stock replenishment (" + item.ItemCode + " reached reorder point)",
+                            new List<PurchaseLineInput> { new PurchaseLineInput { ItemId = item.ItemId, Qty = needed } });
+                        if (po != null) result.ReplenishmentPos.Add(po.PoNumber);
+                    }
+
+                    db.SubmitChanges();
                     scope.Complete();
+                    return result;
                 }
             }
             catch (ChangeConflictException)
@@ -309,6 +440,15 @@ namespace SolarWorldERP.Services
                 throw new InvalidOperationException(
                     "Another user updated inventory or this requisition at the same time. Please try again.");
             }
+        }
+
+        private static string NextIsNumber(ErpDataContext db)
+        {
+            string prefix = "IS-" + DateTime.Now.Year + "-";
+            var last = db.IssuanceSlips.Where(s => s.IsNumber.StartsWith(prefix))
+                                       .Select(s => s.IsNumber).OrderByDescending(n => n).FirstOrDefault();
+            int seq = last == null ? 0 : int.Parse(last.Substring(prefix.Length));
+            return prefix + (seq + 1).ToString("D4");
         }
     }
 }

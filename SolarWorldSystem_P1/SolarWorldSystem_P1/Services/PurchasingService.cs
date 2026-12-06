@@ -32,11 +32,24 @@ namespace SolarWorldERP.Services
         public int QtyShort { get; set; }
     }
 
+    // One supplier's quoted price for an item, for the supplier list & quotation views.
+    public class SupplierPriceView
+    {
+        public int PriceId { get; set; }
+        public int SupplierId { get; set; }
+        public string SupplierName { get; set; }
+        public int ItemId { get; set; }
+        public string ItemCode { get; set; }
+        public string ItemName { get; set; }
+        public decimal UnitCost { get; set; }
+        public bool IsPreferred { get; set; }
+    }
+
     // Purchase order flow: Draft -> PendingApproval -> (owner approves) Ordered -> PartiallyReceived -> Completed.
     // Approving sends the PO to the supplier and creates the driver's pickup task.
     public class PurchasingService
     {
-        // ---- Suppliers ----
+        // ---- Suppliers & quoted prices ----
         public List<Supplier> GetSuppliers(bool activeOnly)
         {
             RequireRole("Owner", "Staff");
@@ -45,6 +58,110 @@ namespace SolarWorldERP.Services
                 var query = db.Suppliers.AsQueryable();
                 if (activeOnly) query = query.Where(s => s.IsActive);
                 return query.OrderBy(s => s.SupplierName).ToList();
+            }
+        }
+
+        public void UpdateSupplier(int supplierId, string name, string contactInfo, string address, bool isActive)
+        {
+            RequireRole("Owner", "Staff");
+            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Supplier name is required.");
+            name = name.Trim();
+            using (var db = new ErpDataContext())
+            {
+                var supplier = db.Suppliers.SingleOrDefault(s => s.SupplierId == supplierId);
+                if (supplier == null) throw new InvalidOperationException("The supplier was not found.");
+                if (db.Suppliers.Any(s => s.SupplierName == name && s.SupplierId != supplierId))
+                    throw new InvalidOperationException("Another supplier already has that name.");
+                supplier.SupplierName = name;
+                supplier.ContactInfo = string.IsNullOrWhiteSpace(contactInfo) ? null : Clip(contactInfo, 255);
+                supplier.Address = string.IsNullOrWhiteSpace(address) ? null : Clip(address, 255);
+                supplier.IsActive = isActive;
+                db.SubmitChanges();
+            }
+        }
+
+        public List<SupplierPriceView> GetSupplierPrices(int? supplierId = null)
+        {
+            RequireRole("Owner", "Staff");
+            using (var db = new ErpDataContext())
+            {
+                var q = from p in db.SupplierItemPrices
+                        join s in db.Suppliers on p.SupplierId equals s.SupplierId
+                        join i in db.Items on p.ItemId equals i.ItemId
+                        select new SupplierPriceView
+                        {
+                            PriceId = p.PriceId,
+                            SupplierId = p.SupplierId,
+                            SupplierName = s.SupplierName,
+                            ItemId = p.ItemId,
+                            ItemCode = i.ItemCode,
+                            ItemName = i.ItemName,
+                            UnitCost = p.UnitCost,
+                            IsPreferred = p.IsPreferred
+                        };
+                if (supplierId.HasValue) q = q.Where(x => x.SupplierId == supplierId.Value);
+                return q.OrderBy(x => x.SupplierName).ThenBy(x => x.ItemCode).ToList();
+            }
+        }
+
+        public decimal? GetSuggestedUnitCost(int supplierId, int itemId)
+        {
+            RequireRole("Owner", "Staff");
+            using (var db = new ErpDataContext())
+            {
+                var p = db.SupplierItemPrices.FirstOrDefault(x => x.SupplierId == supplierId && x.ItemId == itemId);
+                return p == null ? (decimal?)null : p.UnitCost;
+            }
+        }
+
+        public void SaveSupplierPrice(int supplierId, int itemId, decimal unitCost, bool isPreferred)
+        {
+            RequireRole("Owner", "Staff");
+            if (unitCost < 0) throw new ArgumentException("Unit cost cannot be negative.");
+            using (var db = new ErpDataContext())
+            {
+                if (!db.Suppliers.Any(s => s.SupplierId == supplierId))
+                    throw new InvalidOperationException("Supplier not found.");
+                if (!db.Items.Any(i => i.ItemId == itemId))
+                    throw new InvalidOperationException("Item not found.");
+
+                if (isPreferred)
+                {
+                    foreach (var other in db.SupplierItemPrices.Where(x => x.ItemId == itemId && x.SupplierId != supplierId && x.IsPreferred))
+                        other.IsPreferred = false;
+                }
+
+                var existing = db.SupplierItemPrices.SingleOrDefault(x => x.SupplierId == supplierId && x.ItemId == itemId);
+                if (existing == null)
+                {
+                    db.SupplierItemPrices.InsertOnSubmit(new SupplierItemPrice
+                    {
+                        SupplierId = supplierId,
+                        ItemId = itemId,
+                        UnitCost = unitCost,
+                        IsPreferred = isPreferred
+                    });
+                }
+                else
+                {
+                    existing.UnitCost = unitCost;
+                    existing.IsPreferred = isPreferred;
+                }
+                db.SubmitChanges();
+            }
+        }
+
+        public void DeleteSupplierPrice(int priceId)
+        {
+            RequireRole("Owner", "Staff");
+            using (var db = new ErpDataContext())
+            {
+                var existing = db.SupplierItemPrices.SingleOrDefault(x => x.PriceId == priceId);
+                if (existing != null)
+                {
+                    db.SupplierItemPrices.DeleteOnSubmit(existing);
+                    db.SubmitChanges();
+                }
             }
         }
 
@@ -186,8 +303,19 @@ namespace SolarWorldERP.Services
                     foreach (var l in lines)
                     {
                         var s = shortage.SingleOrDefault(x => x.ItemId == l.ItemId);
-                        if (s == null || l.Qty > s.QtyShortage)
-                            throw new InvalidOperationException("An item is not short on that requisition, or the quantity is more than the shortage.");
+                        if (s == null)
+                            throw new InvalidOperationException("An item is not short on that requisition.");
+                        var item = db.Items.Single(i => i.ItemId == l.ItemId);
+                        if (item.IsScarce && item.MaxStockLevel > 0)
+                        {
+                            int maxAllowed = Math.Max(s.QtyShortage, item.MaxStockLevel);
+                            if (l.Qty > maxAllowed)
+                                throw new InvalidOperationException(item.ItemName + " cannot exceed the maximum stock level (" + maxAllowed + ").");
+                        }
+                        else if (l.Qty > s.QtyShortage)
+                        {
+                            throw new InvalidOperationException("For non-scarce items, the order quantity cannot be more than the shortage (" + s.QtyShortage + ").");
+                        }
                     }
                 }
 
@@ -197,6 +325,7 @@ namespace SolarWorldERP.Services
                     SupplierId = supplierId,
                     RfId = rfId,
                     Status = "Draft",
+                    PaymentStatus = "NotDue",
                     DateCreated = DateTime.Now,
                     CreatedBy = Session.UserName,
                     ExpectedDate = expectedDate,
@@ -257,6 +386,8 @@ namespace SolarWorldERP.Services
                 order.Status = "Ordered";
                 order.ApprovedBy = Session.UserName;
                 order.DateApproved = DateTime.Now;
+                if (string.IsNullOrEmpty(order.PaymentStatus) || order.PaymentStatus == "NotDue")
+                    order.PaymentStatus = "Unpaid";
                 DeliveryService.NewPickupTask(db, order, supplier.Address, null);
 
                 if (order.RfId.HasValue)
@@ -286,7 +417,28 @@ namespace SolarWorldERP.Services
                 if (order == null || order.Status != "PendingApproval")
                     throw new InvalidOperationException("Only an order waiting for approval can be rejected.");
                 order.Status = "Cancelled";
+                order.ApprovedBy = Session.UserName;
+                order.DateApproved = DateTime.Now;
                 order.Remarks = Clip("Rejected by owner: " + remarks.Trim(), 255);
+                db.SubmitChanges();
+            }
+        }
+
+        // Manual owner task: record that the supplier has been paid outside the system.
+        public void MarkAsPaid(int purchaseOrderId)
+        {
+            RequireRole("Owner");
+            using (var db = new ErpDataContext())
+            {
+                var order = db.PurchaseOrders.SingleOrDefault(o => o.PurchaseOrderId == purchaseOrderId);
+                if (order == null) throw new InvalidOperationException("Purchase order not found.");
+                if (order.Status == "Draft" || order.Status == "PendingApproval" || order.Status == "Cancelled")
+                    throw new InvalidOperationException("Payment can only be recorded for an approved purchase order.");
+                if (order.PaymentStatus == "Paid")
+                    throw new InvalidOperationException(order.PoNumber + " is already marked as paid.");
+                order.PaymentStatus = "Paid";
+                order.PaidBy = Session.UserName;
+                order.DatePaid = DateTime.Now;
                 db.SubmitChanges();
             }
         }
@@ -336,9 +488,67 @@ namespace SolarWorldERP.Services
             }
         }
 
+        // ---- Shared auto-draft helper for RequisitionService and InventoryService ----
+        // Picks the best active supplier (preferring one with an address and lowest quoted price) and creates a PO.
+        internal static PurchaseOrder CreateAutoDraftPo(
+            ErpDataContext db,
+            int? rfId,
+            string status,
+            string remarks,
+            List<PurchaseLineInput> lines)
+        {
+            if (lines == null || lines.Count == 0) return null;
+
+            var suppliers = db.Suppliers.Where(s => s.IsActive).OrderBy(s => s.SupplierName).ToList();
+            if (suppliers.Count == 0) return null;
+
+            var itemIds = lines.Select(l => l.ItemId).ToList();
+            var prices = db.SupplierItemPrices.Where(p => itemIds.Contains(p.ItemId)).ToList();
+
+            // Score active suppliers: prefer those with an address, lowest total quoted cost, and most quoted items.
+            Supplier chosen = suppliers
+                .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.Address))
+                .ThenByDescending(s => lines.Count(l => prices.Any(p => p.SupplierId == s.SupplierId && p.ItemId == l.ItemId)))
+                .ThenByDescending(s => lines.Count(l => prices.Any(p => p.SupplierId == s.SupplierId && p.ItemId == l.ItemId && p.IsPreferred)))
+                .ThenBy(s => lines.Sum(l =>
+                {
+                    var p = prices.FirstOrDefault(x => x.SupplierId == s.SupplierId && x.ItemId == l.ItemId);
+                    return p == null ? decimal.MaxValue / 100m : p.UnitCost * l.Qty;
+                }))
+                .First();
+
+            var order = new PurchaseOrder
+            {
+                PoNumber = NextPoNumber(db),
+                SupplierId = chosen.SupplierId,
+                RfId = rfId,
+                Status = status,
+                PaymentStatus = "NotDue",
+                DateCreated = DateTime.Now,
+                CreatedBy = "System",
+                Remarks = string.IsNullOrWhiteSpace(remarks) ? null : Clip(remarks, 255)
+            };
+            db.PurchaseOrders.InsertOnSubmit(order);
+            db.SubmitChanges();
+
+            foreach (var l in lines)
+            {
+                var p = prices.FirstOrDefault(x => x.SupplierId == chosen.SupplierId && x.ItemId == l.ItemId);
+                db.PurchaseOrderLines.InsertOnSubmit(new PurchaseOrderLine
+                {
+                    PurchaseOrderId = order.PurchaseOrderId,
+                    ItemId = l.ItemId,
+                    QtyOrdered = l.Qty,
+                    QtyReceived = 0,
+                    UnitCost = l.UnitCost ?? (p == null ? (decimal?)null : p.UnitCost)
+                });
+            }
+            return order;
+        }
+
         // ---- Helpers ----
         // Highest existing number + 1, so deleted rows can't cause a duplicate.
-        private static string NextPoNumber(ErpDataContext db)
+        internal static string NextPoNumber(ErpDataContext db)
         {
             var prefix = "PO-" + DateTime.Now.Year + "-";
             var last = db.PurchaseOrders.Where(o => o.PoNumber.StartsWith(prefix))

@@ -82,6 +82,14 @@ namespace SolarWorldERP.Forms
             refresh.Click += (s, e) => Reload();
             header.Controls.Add(refresh);
 
+            if (Permissions.CanManageSuppliers)
+            {
+                var supBtn = new Button { Text = "Suppliers", Size = new Size(92, 30), Location = new Point(Permissions.CanPreparePurchaseOrders ? 400 - 24 - 120 - 8 - 92 : 400 - 24 - 92, 14), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+                Theme.StyleGhostButton(supBtn);
+                supBtn.Click += (s, e) => OpenSuppliers();
+                header.Controls.Add(supBtn);
+            }
+
             if (Permissions.CanPreparePurchaseOrders)
             {
                 var btn = new Button { Text = "+ New order", Size = new Size(120, 30), Location = new Point(400 - 24 - 120, 14), Anchor = AnchorStyles.Top | AnchorStyles.Right };
@@ -228,6 +236,8 @@ namespace SolarWorldERP.Forms
             int id = doc.PurchaseOrderId;
             string no = doc.PoNumber;
 
+            list.Add(Act("Print", "ghost", () => { _detail.Print(); return false; }));
+
             switch (doc.Status)
             {
                 case "Draft":
@@ -265,6 +275,11 @@ namespace SolarWorldERP.Forms
                             () => { _purchasing.FollowUp(id, null); _notice = "New pickup created for " + no + "."; })));
                     break;
             }
+
+            if (doc.PaymentStatus == "Unpaid" && Permissions.CanMarkPaid)
+                list.Add(Act("Mark as paid", "ghost", () => Confirm("Mark " + no + " as paid (manual supplier payment)?",
+                    () => { _purchasing.MarkAsPaid(id); _notice = no + " marked as paid."; })));
+
             return list;
         }
 
@@ -339,6 +354,13 @@ namespace SolarWorldERP.Forms
                 form.ShowDialog(this);
                 if (form.CreatedOrderId.HasValue) _selectedId = form.CreatedOrderId;
             }
+            Reload();
+        }
+
+        private void OpenSuppliers()
+        {
+            using (var form = new frmSuppliers())
+                form.ShowDialog(this);
             Reload();
         }
     }

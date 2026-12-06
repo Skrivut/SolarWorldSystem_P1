@@ -67,6 +67,12 @@ namespace SolarWorldERP.Helpers
         /// <summary>Approve or reject a PO. The owner only.</summary>
         public static bool CanApprovePurchaseOrders { get { return IsOwner; } }
 
+        /// <summary>Mark a supplier payment as paid (manual owner task).</summary>
+        public static bool CanMarkPaid { get { return IsOwner; } }
+
+        /// <summary>Manage the supplier list and supplier item prices.</summary>
+        public static bool CanManageSuppliers { get { return IsOwner || (IsStaff && !StaffPurchasingViewOnly); } }
+
         /// <summary>Send the driver again for a balance or a replacement.</summary>
         public static bool CanFollowUpSupplier { get { return IsOwner || IsStaff; } }
 

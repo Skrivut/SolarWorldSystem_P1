@@ -24,6 +24,8 @@ namespace SolarWorldERP.Forms
         private readonly Label _note = new Label();
         private readonly TextBox _requestedBy = new TextBox();
         private readonly TextBox _project = new TextBox();
+        private readonly ComboBox _tag = new ComboBox();
+        private readonly DateTimePicker _requiredDate = new DateTimePicker();
         private readonly ComboBox _item = new ComboBox();
         private readonly Label _avail = new Label();
         private readonly NumericUpDown _qty = new NumericUpDown();
@@ -47,7 +49,7 @@ namespace SolarWorldERP.Forms
             int top = revising ? 122 : 64;
 
             Text = revising ? "Revise requisition" : "New requisition";
-            ClientSize = new Size(700, top + 548);
+            ClientSize = new Size(700, top + 604);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -91,33 +93,52 @@ namespace SolarWorldERP.Forms
             _requestedBy.BorderStyle = BorderStyle.FixedSingle; _requestedBy.Location = new Point(28, top + 22); _requestedBy.Width = 300;
             Controls.Add(_requestedBy);
 
-            Caption("Project or customer", 348, top);
+            Caption("Purpose (project or sale)", 348, top);
             _project.BorderStyle = BorderStyle.FixedSingle; _project.Location = new Point(348, top + 22); _project.Width = 324;
             Controls.Add(_project);
 
-            Caption("Items", 28, top + 72, true);
+            Caption("Stock rule", 28, top + 60);
+            _tag.DropDownStyle = ComboBoxStyle.DropDownList;
+            _tag.FlatStyle = FlatStyle.Flat;
+            _tag.Location = new Point(28, top + 82);
+            _tag.Width = 300;
+            _tag.Items.AddRange(new object[] { "Project stock only", "For-sale stock only (retail)" });
+            _tag.SelectedIndex = 0;
+            Controls.Add(_tag);
+
+            Caption("Required date", 348, top + 60);
+            _requiredDate.Format = DateTimePickerFormat.Short;
+            _requiredDate.ShowCheckBox = true;
+            _requiredDate.Value = DateTime.Today.AddDays(7);
+            _requiredDate.Checked = true;
+            _requiredDate.Location = new Point(348, top + 82);
+            _requiredDate.Width = 200;
+            Controls.Add(_requiredDate);
+
+            int yItems = top + 128;
+            Caption("Items", 28, yItems, true);
             _item.DropDownStyle = ComboBoxStyle.DropDownList;
             _item.FlatStyle = FlatStyle.Flat;
-            _item.Location = new Point(28, top + 96);
+            _item.Location = new Point(28, yItems + 24);
             _item.Width = 340;
             _item.DisplayMember = "Text";
             Controls.Add(_item);
 
             _avail.AutoSize = true; _avail.Font = Theme.Small; _avail.ForeColor = Theme.Muted;
-            _avail.Location = new Point(28, top + 126);
+            _avail.Location = new Point(28, yItems + 54);
             Controls.Add(_avail);
 
-            Caption("Qty", 388, top + 78);
+            Caption("Qty", 388, yItems + 6);
             _qty.Minimum = 1; _qty.Maximum = 1000000; _qty.Value = 1;
-            _qty.Location = new Point(388, top + 96); _qty.Width = 80;
+            _qty.Location = new Point(388, yItems + 24); _qty.Width = 80;
             Controls.Add(_qty);
 
-            var add = new Button { Text = "Add item", Size = new Size(100, 28), Location = new Point(480, top + 94) };
+            var add = new Button { Text = "Add item", Size = new Size(100, 28), Location = new Point(480, yItems + 22) };
             Theme.StyleGhostButton(add);
             add.Click += (s, e) => AddItem();
             Controls.Add(add);
 
-            _grid.Location = new Point(28, top + 152);
+            _grid.Location = new Point(28, yItems + 80);
             _grid.Size = new Size(644, 280);
             Theme.StyleGrid(_grid);
             _grid.ReadOnly = false;
@@ -139,7 +160,7 @@ namespace SolarWorldERP.Forms
             _grid.DataError += (s, e) => e.ThrowException = false;
             Controls.Add(_grid);
 
-            var remove = new Button { Text = "Remove selected", Size = new Size(150, 28), Location = new Point(28, top + 440) };
+            var remove = new Button { Text = "Remove selected", Size = new Size(150, 28), Location = new Point(28, yItems + 368) };
             Theme.StyleGhostButton(remove);
             remove.Click += (s, e) => RemoveSelected();
             Controls.Add(remove);
@@ -148,12 +169,12 @@ namespace SolarWorldERP.Forms
             _short.TextAlign = ContentAlignment.MiddleRight;
             _short.Font = Theme.Small;
             _short.ForeColor = Theme.Red;
-            _short.Location = new Point(190, top + 440);
+            _short.Location = new Point(190, yItems + 368);
             _short.Size = new Size(482, 28);
             Controls.Add(_short);
 
-            var cancel = new Button { Text = "Cancel", Size = new Size(100, 34), Location = new Point(28, top + 492), DialogResult = DialogResult.Cancel };
-            var submit = new Button { Text = revising ? "Resubmit requisition" : "Submit requisition", Size = new Size(190, 34), Location = new Point(482, top + 492) };
+            var cancel = new Button { Text = "Cancel", Size = new Size(100, 34), Location = new Point(28, yItems + 420), DialogResult = DialogResult.Cancel };
+            var submit = new Button { Text = revising ? "Resubmit requisition" : "Submit requisition", Size = new Size(190, 34), Location = new Point(482, yItems + 420) };
             Theme.StyleGhostButton(cancel);
             Theme.StylePrimaryButton(submit);
             submit.Click += (s, e) => Submit();
@@ -164,20 +185,38 @@ namespace SolarWorldERP.Forms
 
         // ----- Loading -----
 
+        private string SelectedTag { get { return _tag.SelectedIndex == 1 ? RequisitionService.ForSaleTag : RequisitionService.ProjectTag; } }
+
         private void LoadData()
         {
             try
             {
-                _items = _service.GetRequestableItems();
-                _item.DataSource = _items.Select(i => new ItemChoice { Item = i, Text = i.ItemCode + " - " + i.ItemName }).ToList();
-                ShowAvailability();
+                if (_editRfId.HasValue)
+                    LoadExisting(_editRfId.Value);
+                else
+                    ReloadItemsForTag();
+
                 _item.SelectedIndexChanged += (s, e) => ShowAvailability();
-                if (_editRfId.HasValue) LoadExisting(_editRfId.Value);
+                _tag.SelectedIndexChanged += (s, e) => OnTagChanged();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "Could not load the form.\r\n" + ex.Message, "SolarWorld ERP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private void ReloadItemsForTag()
+        {
+            _items = _service.GetRequestableItems(SelectedTag);
+            _item.DataSource = _items.Select(i => new ItemChoice { Item = i, Text = i.ItemCode + " - " + i.ItemName }).ToList();
+            ShowAvailability();
+        }
+
+        private void OnTagChanged()
+        {
+            if (_grid.Rows.Count > 0) _grid.Rows.Clear();
+            ReloadItemsForTag();
+            RecalcSummary();
         }
 
         // Revise mode: fills the form from the returned requisition and shows the owner's note.
@@ -188,6 +227,17 @@ namespace SolarWorldERP.Forms
             Text = "Revise " + rf.RfNumber;
             _requestedBy.Text = rf.RequestedBy;
             _project.Text = rf.ProjectName;
+            _tag.SelectedIndex = rf.StockTag == RequisitionService.ForSaleTag ? 1 : 0;
+            if (rf.RequiredDate.HasValue)
+            {
+                _requiredDate.Value = rf.RequiredDate.Value;
+                _requiredDate.Checked = true;
+            }
+            else
+            {
+                _requiredDate.Checked = false;
+            }
+            ReloadItemsForTag();
             _note.Text = string.IsNullOrWhiteSpace(rf.Remarks) ? "This requisition was returned for revision." : "Returned by the owner: " + rf.Remarks;
 
             foreach (var l in rf.Lines)
@@ -298,9 +348,10 @@ namespace SolarWorldERP.Forms
             try
             {
                 bool revising = _editRfId.HasValue;
+                DateTime? reqDate = _requiredDate.Checked ? (DateTime?)_requiredDate.Value.Date : null;
                 var result = revising
-                    ? _service.Resubmit(_editRfId.Value, _requestedBy.Text, _project.Text, lines)
-                    : _service.Submit(_requestedBy.Text, _project.Text, lines);
+                    ? _service.Resubmit(_editRfId.Value, _requestedBy.Text, _project.Text, SelectedTag, reqDate, lines)
+                    : _service.Submit(_requestedBy.Text, _project.Text, SelectedTag, reqDate, lines);
 
                 var sb = new StringBuilder();
                 sb.AppendLine("Requisition " + result.RfNumber + (revising ? " resubmitted." : " submitted."));
@@ -311,7 +362,10 @@ namespace SolarWorldERP.Forms
                 if (result.HasShortage)
                 {
                     sb.AppendLine();
-                    sb.AppendLine("Some items are short. Once the owner approves, purchasing will order the shortage.");
+                    if (!string.IsNullOrEmpty(result.DraftPoNumber))
+                        sb.AppendLine("System drafted " + result.DraftPoNumber + " for the shortage. The owner can approve both RF and PO in one decision.");
+                    else
+                        sb.AppendLine("Some items are short. Purchasing can prepare a PO for the shortage.");
                 }
                 MessageBox.Show(this, sb.ToString(), "Requisition", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 DialogResult = DialogResult.OK;

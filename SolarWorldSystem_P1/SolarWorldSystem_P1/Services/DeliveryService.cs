@@ -168,6 +168,7 @@ namespace SolarWorldERP.Services
                     throw new InvalidOperationException("The purchase order is no longer open for receiving.");
                 var orderLines = db.PurchaseOrderLines.Where(l => l.PurchaseOrderId == order.PurchaseOrderId).ToList();
 
+                var acceptedByItem = new Dictionary<int, int>();
                 foreach (var input in entered)
                 {
                     var line = orderLines.SingleOrDefault(l => l.PurchaseOrderLineId == input.PurchaseOrderLineId);
@@ -176,7 +177,12 @@ namespace SolarWorldERP.Services
 
                     line.QtyReceived += input.QtyAccepted;   // rejected goods are never counted
                     if (input.QtyAccepted > 0)
+                    {
                         db.Items.Single(i => i.ItemId == line.ItemId).QtyOnHand += input.QtyAccepted;
+                        int prev;
+                        acceptedByItem.TryGetValue(line.ItemId, out prev);
+                        acceptedByItem[line.ItemId] = prev + input.QtyAccepted;
+                    }
 
                     db.DeliveryLines.InsertOnSubmit(new DeliveryLine
                     {
@@ -202,12 +208,14 @@ namespace SolarWorldERP.Services
                 {
                     order.Status = "Completed";
                     order.DateClosed = DateTime.Now;
-                    AllocateToRequisition(db, order, orderLines);
                 }
                 else
                 {
                     order.Status = orderLines.Any(l => l.QtyReceived > 0) ? "PartiallyReceived" : "Ordered";
                 }
+
+                if (acceptedByItem.Count > 0)
+                    AllocateToRequisition(db, order, acceptedByItem);
 
                 db.SubmitChanges();
                 scope.Complete();
@@ -234,9 +242,9 @@ namespace SolarWorldERP.Services
         }
 
         // ---- Helpers ----
-        // When the PO closes, the stock that arrived for it covers the requisition's shortage:
-        // the shortage turns into reserved stock. Only for requisitions that are still open.
-        private static void AllocateToRequisition(ErpDataContext db, PurchaseOrder order, List<PurchaseOrderLine> orderLines)
+        // Whenever accepted goods arrive for a PO linked to an RF, allocate what arrived to cover its shortage:
+        // the shortage turns into reserved stock immediately (even on partial deliveries).
+        private static void AllocateToRequisition(ErpDataContext db, PurchaseOrder order, Dictionary<int, int> acceptedByItem)
         {
             if (!order.RfId.HasValue) return;
             var rf = db.Requisitions.SingleOrDefault(r => r.RfId == order.RfId.Value);
@@ -245,10 +253,11 @@ namespace SolarWorldERP.Services
             var rfLines = db.RequisitionItems.Where(l => l.RfId == rf.RfId && l.QtyShortage > 0).ToList();
             foreach (var rfLine in rfLines)
             {
-                var received = orderLines.Where(l => l.ItemId == rfLine.ItemId).Sum(l => l.QtyReceived);
+                int receivedNow;
+                if (!acceptedByItem.TryGetValue(rfLine.ItemId, out receivedNow) || receivedNow <= 0) continue;
                 var item = db.Items.Single(i => i.ItemId == rfLine.ItemId);
                 var free = Math.Max(0, item.QtyOnHand - item.QtyReserved);
-                var allocate = Math.Min(rfLine.QtyShortage, Math.Min(received, free));
+                var allocate = Math.Min(rfLine.QtyShortage, Math.Min(receivedNow, free));
                 if (allocate <= 0) continue;
                 rfLine.QtyReserved += allocate;
                 rfLine.QtyShortage -= allocate;

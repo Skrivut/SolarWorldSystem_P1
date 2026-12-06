@@ -32,12 +32,24 @@ namespace SolarWorldERP.Services
         public string ReportNumber { get; set; }
     }
 
+    /// <summary>Supplier quotation comparison row for a purchase order.</summary>
+    public class PoQuotation
+    {
+        public string SupplierName { get; set; }
+        public decimal TotalQuoted { get; set; }
+        public bool IsSelected { get; set; }
+        public bool IsComplete { get; set; }
+    }
+
     /// <summary>Everything the purchase-order document needs.</summary>
     public class PoDocument
     {
         public int PurchaseOrderId { get; set; }
         public string PoNumber { get; set; }
         public string Status { get; set; }
+        public string PaymentStatus { get; set; }
+        public string PaidBy { get; set; }
+        public DateTime? DatePaid { get; set; }
         public string SupplierName { get; set; }
         public string SupplierAddress { get; set; }
         public string RfNumber { get; set; }
@@ -48,6 +60,7 @@ namespace SolarWorldERP.Services
         public string Remarks { get; set; }
         public List<PoLine> Lines { get; set; }
         public List<PoDelivery> Deliveries { get; set; }
+        public List<PoQuotation> Quotations { get; set; }
         public List<DocEvent> Events { get; set; }
 
         public int Outstanding { get { return Lines.Sum(l => l.Outstanding); } }
@@ -95,19 +108,56 @@ namespace SolarWorldERP.Services
                 var supplier = db.Suppliers.SingleOrDefault(s => s.SupplierId == po.SupplierId);
                 Requisition rf = po.RfId.HasValue ? db.Requisitions.SingleOrDefault(r => r.RfId == po.RfId.Value) : null;
 
-                var lines = (from l in db.PurchaseOrderLines
-                             where l.PurchaseOrderId == purchaseOrderId
-                             join i in db.Items on l.ItemId equals i.ItemId
-                             orderby i.ItemName
-                             select new PoLine
-                             {
-                                 ItemCode = i.ItemCode,
-                                 ItemName = i.ItemName,
-                                 Unit = i.Unit,
-                                 Ordered = l.QtyOrdered,
-                                 Received = l.QtyReceived,
-                                 UnitCost = l.UnitCost
-                             }).ToList();
+                var lineRows = db.PurchaseOrderLines.Where(l => l.PurchaseOrderId == purchaseOrderId).ToList();
+                var itemLookup = db.Items.ToDictionary(i => i.ItemId);
+                var lines = lineRows
+                    .Select(l =>
+                    {
+                        var item = itemLookup[l.ItemId];
+                        return new PoLine
+                        {
+                            ItemCode = item.ItemCode,
+                            ItemName = item.ItemName,
+                            Unit = item.Unit,
+                            Ordered = l.QtyOrdered,
+                            Received = l.QtyReceived,
+                            UnitCost = l.UnitCost
+                        };
+                    })
+                    .OrderBy(l => l.ItemName)
+                    .ToList();
+
+                var itemIds = lineRows.Select(l => l.ItemId).Distinct().ToList();
+                var priceRows = itemIds.Count == 0
+                    ? new List<SupplierItemPrice>()
+                    : db.SupplierItemPrices.Where(p => itemIds.Contains(p.ItemId)).ToList();
+                var allSuppliers = db.Suppliers.Where(s => s.IsActive).ToDictionary(s => s.SupplierId, s => s.SupplierName);
+
+                var quotations = priceRows
+                    .GroupBy(p => p.SupplierId)
+                    .Where(g => allSuppliers.ContainsKey(g.Key) || g.Key == po.SupplierId)
+                    .Select(g =>
+                    {
+                        decimal total = 0m;
+                        int matched = 0;
+                        foreach (var l in lineRows)
+                        {
+                            var p = g.FirstOrDefault(x => x.ItemId == l.ItemId);
+                            if (p != null) { total += p.UnitCost * l.QtyOrdered; matched++; }
+                        }
+                        string sName;
+                        if (!allSuppliers.TryGetValue(g.Key, out sName)) sName = supplier == null ? "Supplier" : supplier.SupplierName;
+                        return new PoQuotation
+                        {
+                            SupplierName = sName,
+                            TotalQuoted = total,
+                            IsSelected = g.Key == po.SupplierId,
+                            IsComplete = matched == lineRows.Count
+                        };
+                    })
+                    .OrderByDescending(q => q.IsSelected)
+                    .ThenBy(q => q.TotalQuoted)
+                    .ToList();
 
                 var tasks = db.Deliveries.Where(d => d.PurchaseOrderId == purchaseOrderId).OrderBy(d => d.DeliveryId).ToList();
                 var deliveries = tasks.Select(d => new PoDelivery
@@ -125,7 +175,12 @@ namespace SolarWorldERP.Services
                 var events = new List<DocEvent>();
                 events.Add(new DocEvent { When = po.DateCreated, Actor = Who(po.CreatedBy), Text = "Created " + po.PoNumber });
                 if (po.DateApproved.HasValue)
-                    events.Add(new DocEvent { When = po.DateApproved.Value, Actor = Who(po.ApprovedBy), Text = "Approved and sent to the supplier" });
+                    events.Add(new DocEvent
+                    {
+                        When = po.DateApproved.Value,
+                        Actor = Who(po.ApprovedBy),
+                        Text = po.Status == "Cancelled" ? "Rejected " + po.PoNumber : "Approved and sent to the supplier"
+                    });
                 foreach (var d in tasks)
                 {
                     if (d.PickedUpDate.HasValue)
@@ -140,6 +195,8 @@ namespace SolarWorldERP.Services
                     if (d.ReceivedDate.HasValue)
                         events.Add(new DocEvent { When = d.ReceivedDate.Value, Actor = Who(d.ReceivedBy), Text = "Receiving report " + (d.ReportNumber ?? "") });
                 }
+                if (po.DatePaid.HasValue)
+                    events.Add(new DocEvent { When = po.DatePaid.Value, Actor = Who(po.PaidBy), Text = "Marked supplier payment as paid" });
                 if (po.DateClosed.HasValue)
                     events.Add(new DocEvent { When = po.DateClosed.Value, Actor = "System", Text = "Order closed (fully received)" });
 
@@ -148,6 +205,9 @@ namespace SolarWorldERP.Services
                     PurchaseOrderId = po.PurchaseOrderId,
                     PoNumber = po.PoNumber,
                     Status = po.Status,
+                    PaymentStatus = po.PaymentStatus,
+                    PaidBy = po.PaidBy,
+                    DatePaid = po.DatePaid,
                     SupplierName = supplier == null ? "Supplier" : supplier.SupplierName,
                     SupplierAddress = supplier == null ? null : supplier.Address,
                     RfNumber = rf == null ? null : rf.RfNumber,
@@ -158,6 +218,7 @@ namespace SolarWorldERP.Services
                     Remarks = po.Remarks,
                     Lines = lines,
                     Deliveries = deliveries,
+                    Quotations = quotations,
                     Events = events.OrderBy(e => e.When).ToList()
                 };
             }

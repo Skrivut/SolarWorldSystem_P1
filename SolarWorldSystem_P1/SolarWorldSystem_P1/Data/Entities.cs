@@ -50,6 +50,7 @@ namespace SolarWorldERP.Data
         [Column(CanBeNull = true)] public string CreatedBy { get; set; }
         [Column(CanBeNull = true)] public string ApprovedBy { get; set; }
         [Column(CanBeNull = true)] public DateTime? DateApproved { get; set; }
+        [Column(CanBeNull = true)] public DateTime? RequiredDate { get; set; }
         [Column(CanBeNull = true)] public string Remarks { get; set; }
     }
 
@@ -92,6 +93,35 @@ namespace SolarWorldERP.Data
         [Column(CanBeNull = true)] public string ApprovedBy { get; set; }
         [Column(CanBeNull = true)] public DateTime? DateApproved { get; set; }
         [Column(CanBeNull = true)] public DateTime? DateClosed { get; set; }
+        [Column] public string PaymentStatus { get; set; }
+        [Column(CanBeNull = true)] public string PaidBy { get; set; }
+        [Column(CanBeNull = true)] public DateTime? DatePaid { get; set; }
+    }
+
+    /// <summary>Quoted unit price per supplier and item (table dbo.SupplierItemPrices).</summary>
+    [Table(Name = "dbo.SupplierItemPrices")]
+    public class SupplierItemPrice
+    {
+        [Column(IsPrimaryKey = true, IsDbGenerated = true)] public int PriceId { get; set; }
+        [Column] public int SupplierId { get; set; }
+        [Column] public int ItemId { get; set; }
+        [Column] public decimal UnitCost { get; set; }
+        [Column] public bool IsPreferred { get; set; }
+    }
+
+    /// <summary>Issuance slip prepared when reserved stock is ready to release (table dbo.IssuanceSlips).</summary>
+    [Table(Name = "dbo.IssuanceSlips")]
+    public class IssuanceSlip
+    {
+        [Column(IsPrimaryKey = true, IsDbGenerated = true)] public int IssuanceSlipId { get; set; }
+        [Column] public string IsNumber { get; set; }
+        [Column] public int RfId { get; set; }
+        [Column] public string PreparedBy { get; set; }
+        [Column] public DateTime DatePrepared { get; set; }
+        [Column(CanBeNull = true)] public string SignedBy { get; set; }
+        [Column(CanBeNull = true)] public DateTime? DateSigned { get; set; }
+        [Column] public string Status { get; set; }
+        [Column(CanBeNull = true)] public string Remarks { get; set; }
     }
 
     /// <summary>One item line inside a purchase order (table dbo.PurchaseOrderLines). UnitCost is optional.</summary>

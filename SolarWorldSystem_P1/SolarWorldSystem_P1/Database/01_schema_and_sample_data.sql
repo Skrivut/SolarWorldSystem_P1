@@ -219,12 +219,54 @@ WHERE o.Status IN ('Ordered', 'PartiallyReceived')
 GROUP BY l.ItemId;
 GO
 
-/* ---- TEMPLATE for future changes: append a new block like this, never edit the blocks above ----
+-- ===== Version 5: required date, supplier quotations/prices, manual payment tracking, issuance slips =====
+IF COL_LENGTH('dbo.Requisitions', 'RequiredDate') IS NULL
+    EXEC('ALTER TABLE dbo.Requisitions ADD RequiredDate DATE NULL');
+
+IF COL_LENGTH('dbo.PurchaseOrders', 'PaymentStatus') IS NULL
+    EXEC('ALTER TABLE dbo.PurchaseOrders ADD PaymentStatus VARCHAR(20) NOT NULL CONSTRAINT DF_PurchaseOrders_PaymentStatus DEFAULT ''NotDue'', PaidBy VARCHAR(100) NULL, DatePaid DATETIME NULL');
+
+IF OBJECT_ID('dbo.SupplierItemPrices') IS NULL
+CREATE TABLE dbo.SupplierItemPrices (
+    PriceId     INT IDENTITY PRIMARY KEY,
+    SupplierId  INT NOT NULL REFERENCES dbo.Suppliers(SupplierId),
+    ItemId      INT NOT NULL REFERENCES dbo.Items(ItemId),
+    UnitCost    DECIMAL(12,2) NOT NULL CHECK (UnitCost >= 0),
+    IsPreferred BIT NOT NULL DEFAULT 0,
+    CONSTRAINT UQ_SupplierItemPrices UNIQUE (SupplierId, ItemId)
+);
+
+IF OBJECT_ID('dbo.IssuanceSlips') IS NULL
+CREATE TABLE dbo.IssuanceSlips (
+    IssuanceSlipId INT IDENTITY PRIMARY KEY,
+    IsNumber       VARCHAR(20) NOT NULL UNIQUE,   -- e.g. IS-2026-0001
+    RfId           INT NOT NULL REFERENCES dbo.Requisitions(RfId),
+    PreparedBy     VARCHAR(100) NOT NULL,
+    DatePrepared   DATETIME NOT NULL DEFAULT GETDATE(),
+    SignedBy       VARCHAR(100) NULL,
+    DateSigned     DATETIME NULL,
+    Status         VARCHAR(20) NOT NULL DEFAULT 'Prepared',  -- Prepared, Signed
+    Remarks        VARCHAR(255) NULL
+);
+GO
+
 IF NOT EXISTS (SELECT 1 FROM dbo.SchemaVersion WHERE Version = 5)
+BEGIN
+    UPDATE dbo.PurchaseOrders
+    SET PaymentStatus = 'Unpaid'
+    WHERE Status IN ('Ordered', 'PartiallyReceived', 'Completed') AND PaymentStatus = 'NotDue';
+
+    INSERT INTO dbo.SchemaVersion (Version, Description)
+    VALUES (5, 'Required date, supplier item prices, manual payment status, issuance slips');
+END
+GO
+
+/* ---- TEMPLATE for future changes: append a new block like this, never edit the blocks above ----
+IF NOT EXISTS (SELECT 1 FROM dbo.SchemaVersion WHERE Version = 6)
 BEGIN
     IF COL_LENGTH('dbo.Deliveries', 'VehiclePlate') IS NULL
         EXEC('ALTER TABLE dbo.Deliveries ADD VehiclePlate VARCHAR(20) NULL');
-    INSERT INTO dbo.SchemaVersion (Version, Description) VALUES (5, 'Add vehicle plate to deliveries');
+    INSERT INTO dbo.SchemaVersion (Version, Description) VALUES (6, 'Add vehicle plate to deliveries');
 END
 GO
 -------------------------------------------------------------------------------------------------- */

@@ -19,10 +19,10 @@ namespace SolarWorldERP.Forms
         private readonly InboxService _service = new InboxService();
         private readonly FlowLayoutPanel _list = new FlowLayoutPanel();
         private readonly DocumentService _documents = new DocumentService();
-        private readonly RequisitionService _requisitions = new RequisitionService();
         private readonly PurchasingService _purchasing = new PurchasingService();
-        private readonly InventoryService _inventory = new InventoryService();
         private readonly DeliveryService _deliveries = new DeliveryService();
+        private readonly ItemDocumentService _itemDocuments = new ItemDocumentService();
+        private readonly RequisitionActions _rfActions;
         private readonly ActionBar _actions = new ActionBar();
         /// <summary>Asks the main window to open another module, for example "Requests".</summary>
         public event Action<string> OpenModuleRequested;
@@ -30,6 +30,7 @@ namespace SolarWorldERP.Forms
         private readonly DocumentView _detail = new DocumentView();
         private readonly PurchaseDocumentService _poDocuments = new PurchaseDocumentService();
         private readonly PoDocumentView _poDetail = new PoDocumentView();
+        private readonly ItemDocumentView _itemDetail = new ItemDocumentView();
         private readonly Label _count = new Label();
         private readonly Label _warning = new Label();
         private string _selectedKey;   // "RF:12", so the same task stays selected after a refresh
@@ -39,6 +40,7 @@ namespace SolarWorldERP.Forms
             Text = "Inbox";
             BackColor = Theme.Canvas;
             Font = Theme.Body;
+            _rfActions = new RequisitionActions(this);
             BuildLayout();
             Load += (s, e) => Reload();
         }
@@ -59,8 +61,12 @@ namespace SolarWorldERP.Forms
             _poDetail.Dock = DockStyle.Fill;
             _poDetail.BackColor = Theme.Canvas;
             _poDetail.Visible = false;
+            _itemDetail.Dock = DockStyle.Fill;
+            _itemDetail.BackColor = Theme.Canvas;
+            _itemDetail.Visible = false;
             right.Controls.Add(_detail);
             right.Controls.Add(_poDetail);
+            right.Controls.Add(_itemDetail);
             right.Controls.Add(_actions);
 
             // Fill goes in first, then the edge controls
@@ -202,114 +208,109 @@ namespace SolarWorldERP.Forms
 
         private void ShowDetail(InboxItem item)
         {
-            UpdateActions(item);
-            if (item == null) { ShowRf(); _detail.ShowMessage("Select a task from the inbox."); return; }
+            if (item == null)
+            {
+                ShowRf();
+                _detail.ShowMessage("Select a task from the inbox.");
+                _actions.Set("", new List<ActionDef>());
+                return;
+            }
+            string no = item.Title.Split(new[] { " \u00b7 " }, StringSplitOptions.None)[0];
+            string crumb = "Inbox / " + GroupName(item.Group) + " / " + no;
             try
             {
                 if (item.Kind == "Item")
                 {
-                    ShowRf();
-                    _detail.ShowMessage(item.Title + "\r\n" + item.Subtitle + "\r\n\r\nUse Inventory to check this stock, or Purchasing to prepare an order.");
+                    var itemDoc = _itemDocuments.GetItemDocument(item.Id);
+                    ShowItem();
+                    _itemDetail.ShowDocument(itemDoc);
+                    UpdateItemActions(crumb, item, itemDoc);
                     return;
                 }
                 if (item.Kind == "PO" || item.Kind == "Delivery")
                 {
-                    // Purchase orders and deliveries show the purchase order, with or without a requisition.
                     int? poId = _poDocuments.FindPurchaseOrderId(item.Kind, item.Id);
                     if (poId.HasValue)
                     {
+                        var poDoc = _poDocuments.GetPurchaseOrderDocument(poId.Value);
                         ShowPo();
-                        _poDetail.ShowDocument(_poDocuments.GetPurchaseOrderDocument(poId.Value));
+                        _poDetail.ShowDocument(poDoc);
+                        UpdatePoOrDeliveryActions(crumb, no, item, poDoc);
                         return;
                     }
                     ShowRf();
                     _detail.ShowMessage("This task is not linked to a purchase order.");
+                    _actions.Set(crumb, new List<ActionDef>());
                     return;
                 }
                 int? rfId = _documents.FindRfId(item.Kind, item.Id);
                 ShowRf();
-                if (!rfId.HasValue) { _detail.ShowMessage("This task is not linked to a requisition."); return; }
-                _detail.ShowDocument(_documents.GetRequisitionDocument(rfId.Value));
+                if (!rfId.HasValue)
+                {
+                    _detail.ShowMessage("This task is not linked to a requisition.");
+                    _actions.Set(crumb, new List<ActionDef>());
+                    return;
+                }
+                var rfDoc = _documents.GetRequisitionDocument(rfId.Value);
+                _detail.ShowDocument(rfDoc);
+                var actions = _rfActions.For(rfDoc);
+                actions.Insert(0, Act("Print", "ghost", () => { _detail.Print(); return false; }));
+                _actions.Set(crumb, actions);
             }
             catch (Exception ex)
             {
                 ShowRf();
                 _detail.ShowMessage("Could not open this task.\r\n" + ex.Message);
+                _actions.Set("", new List<ActionDef>());
             }
         }
 
-        // Only one of the two document views is visible at a time.
-        private void ShowRf() { _poDetail.Visible = false; _detail.Visible = true; }
-        private void ShowPo() { _detail.Visible = false; _poDetail.Visible = true; }
+        // Only one of the three document views is visible at a time.
+        private void ShowRf() { _poDetail.Visible = false; _itemDetail.Visible = false; _detail.Visible = true; }
+        private void ShowPo() { _detail.Visible = false; _itemDetail.Visible = false; _poDetail.Visible = true; }
+        private void ShowItem() { _detail.Visible = false; _poDetail.Visible = false; _itemDetail.Visible = true; }
 
         // ----- Action buttons: which ones to show for the selected task, and what they do -----
 
-        private void UpdateActions(InboxItem item)
+        private void UpdateItemActions(string crumb, InboxItem item, ItemDoc doc)
         {
             var list = new List<ActionDef>();
-            string crumb = "";
-            if (item != null)
+            if (doc.IsLowStock && doc.IsScarce && item.Status == "Scarce" && Permissions.CanPreparePurchaseOrders)
             {
-                string no = item.Title.Split(new[] { " \u00b7 " }, StringSplitOptions.None)[0];
-                crumb = "Inbox / " + GroupName(item.Group) + " / " + no;
+                list.Add(Act("Prepare order", "primary", () =>
+                {
+                    if (ReplenishHelper.Open(this, item.Id) == null) return false;
+                    _notice = "Draft order created. Find it in Purchasing.";
+                    return true;
+                }));
+            }
+            _actions.Set(crumb, list);
+        }
 
-                if (item.Kind == "RF" && item.Group == InboxGroup.OwnerApprovals)
-                {
-                    if (Permissions.CanApproveRequisitions)
-                    {
-                        list.Add(Act("Reject", "danger", () => AskReason("Reject " + no, "Why is this requisition rejected? Staff will see the reason.",
-                            r => { _requisitions.Reject(item.Id, r); _notice = no + " rejected."; })));
-                        list.Add(Act("Return for revision", "ghost", () => AskReason("Return " + no, "What should staff change? They will see this note.",
-                            r => { _requisitions.ReturnForRevision(item.Id, r); _notice = no + " returned for revision."; })));
-                        list.Add(Act("Approve", "primary", () => Confirm("Approve " + no + "?",
-                            () => { _requisitions.Approve(item.Id); _notice = no + " approved."; })));
-                    }
-                    else if (Permissions.CanCancelRequisition)
-                    {
-                        list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? Reserved stock will be released.",
-                            () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
-                    }
-                }
-                else if (item.Kind == "RF" && item.Group == InboxGroup.NeedsRevision && Permissions.CanReviseRequisition)
-                {
-                    list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? It will be closed.",
-                        () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
-                    list.Add(Act("Revise & resubmit", "primary", () =>
-                    {
-                        using (var form = new frmNewRequest(item.Id))
-                            return form.ShowDialog(this) == DialogResult.OK;
-                    }));
-                }
-                else if (item.Kind == "Delivery" && item.Group == InboxGroup.PendingDeliveries)
-                {
-                    // The driver's steps (picked up, delivered) stay in the Delivery module.
-                    if (item.Status == "Pending" && Permissions.CanCancelPickup)
-                        list.Add(Act("Cancel pickup", "danger", () => Confirm("Cancel the pickup " + no + "?",
-                            () => { _deliveries.Cancel(item.Id); _notice = no + " cancelled."; })));
-                    if (item.Status == "Delivered" && Permissions.CanReceiveGoods)
-                        list.Add(Act("Receive goods", "primary", () => { RequestModule("Delivery"); return false; }));
-                }
-                else if (item.Kind == "Item" && item.Group == InboxGroup.LowStock && item.Status == "Scarce" && Permissions.CanPreparePurchaseOrders)
-                {
-                    list.Add(Act("Prepare order", "primary", () =>
-                    {
-                        if (ReplenishHelper.Open(this, item.Id) == null) return false;
-                        _notice = "Draft order created. Find it in Purchasing.";
-                        return true;
-                    }));
-                }
-                else if (item.Kind == "PO" && item.Group == InboxGroup.OwnerApprovals && Permissions.CanApprovePurchaseOrders)
-                {
-                    list.Add(Act("Reject order", "danger", () => AskReason("Reject " + no, "Why is this purchase order rejected?",
-                        r => { _purchasing.Reject(item.Id, r); _notice = no + " rejected."; })));
-                    list.Add(Act("Approve order", "primary", () => Confirm("Approve " + no + " and send it to the supplier?",
-                        () => { _purchasing.Approve(item.Id); _notice = no + " approved and sent."; })));
-                }
-                else if (item.Kind == "RF" && item.Group == InboxGroup.ReadyForIssuance && Permissions.CanReleaseItems)
-                {
-                    list.Add(Act("Confirm release", "primary", () => Confirm("Release the items for " + no + " and deduct them from stock?",
-                        () => { _inventory.IssueRequisition(item.Id); _notice = "Items released for " + no + "."; })));
-                }
+        private void UpdatePoOrDeliveryActions(string crumb, string no, InboxItem item, PoDocument poDoc)
+        {
+            var list = new List<ActionDef>();
+            list.Add(Act("Print", "ghost", () => { _poDetail.Print(); return false; }));
+
+            if (item.Kind == "Delivery" && item.Group == InboxGroup.PendingDeliveries)
+            {
+                if (item.Status == "Pending" && Permissions.CanCancelPickup)
+                    list.Add(Act("Cancel pickup", "danger", () => Confirm("Cancel the pickup " + no + "?",
+                        () => { _deliveries.Cancel(item.Id); _notice = no + " cancelled."; })));
+                if (item.Status == "Delivered" && Permissions.CanReceiveGoods)
+                    list.Add(Act("Receive goods", "primary", () => { RequestModule("Delivery"); return false; }));
+            }
+            else if (item.Kind == "PO" && item.Group == InboxGroup.OwnerApprovals && Permissions.CanApprovePurchaseOrders)
+            {
+                list.Add(Act("Reject order", "danger", () => AskReason("Reject " + no, "Why is this purchase order rejected?",
+                    r => { _purchasing.Reject(item.Id, r); _notice = no + " rejected."; })));
+                list.Add(Act("Approve order", "primary", () => Confirm("Approve " + no + " and send it to the supplier?",
+                    () => { _purchasing.Approve(item.Id); _notice = no + " approved and sent."; })));
+            }
+            if (poDoc.PaymentStatus == "Unpaid" && Permissions.CanMarkPaid)
+            {
+                list.Add(Act("Mark as paid", "ghost", () => Confirm("Mark " + poDoc.PoNumber + " as paid (manual payment)?",
+                    () => { _purchasing.MarkAsPaid(poDoc.PurchaseOrderId); _notice = poDoc.PoNumber + " marked as paid."; })));
             }
             _actions.Set(crumb, list);
         }
@@ -345,7 +346,10 @@ namespace SolarWorldERP.Forms
         private void OnActionCompleted()
         {
             Reload();
-            if (_notice != null) { _actions.Notice(_notice); _notice = null; }
+            string msg = _notice ?? _rfActions.Notice;
+            _notice = null;
+            _rfActions.Notice = null;
+            if (msg != null) _actions.Notice(msg);
         }
 
         // ----- Actions -----

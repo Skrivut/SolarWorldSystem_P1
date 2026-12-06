@@ -103,19 +103,31 @@ namespace SolarWorldERP.Services
         {
             var items = new List<InboxItem>();
 
+            var purchasing = new PurchasingService();
+            var suppliers = purchasing.GetSuppliers(false).ToDictionary(s => s.SupplierId, s => s.SupplierName);
+            var draftByRf = purchasing.GetOrders("Draft")
+                .Where(o => o.RfId.HasValue)
+                .GroupBy(o => o.RfId.Value)
+                .ToDictionary(g => g.Key, g => g.First());
+
             foreach (var rf in new RequisitionService().GetRequisitions("Submitted"))
+            {
+                SolarWorldERP.Data.PurchaseOrder draftPo;
+                string sub = "Requisition waiting for the owner \u00b7 by " + rf.RequestedBy;
+                if (draftByRf.TryGetValue(rf.RfId, out draftPo))
+                    sub = "Shortage \u00b7 linked " + draftPo.PoNumber + " (one decision)";
                 items.Add(new InboxItem
                 {
                     Group = InboxGroup.OwnerApprovals,
                     Kind = "RF",
                     Id = rf.RfId,
                     Title = rf.RfNumber + " \u00b7 " + rf.ProjectName,
-                    Subtitle = "Requisition waiting for the owner \u00b7 by " + rf.RequestedBy,
-                    Since = rf.DateCreated
+                    Subtitle = sub,
+                    Since = rf.DateCreated,
+                    Status = draftPo != null ? "HasDraftPo" : "Submitted"
                 });
+            }
 
-            var purchasing = new PurchasingService();
-            var suppliers = purchasing.GetSuppliers(false).ToDictionary(s => s.SupplierId, s => s.SupplierName);
             foreach (var po in purchasing.GetOrders("PendingApproval"))
             {
                 string supplier;
@@ -164,14 +176,12 @@ namespace SolarWorldERP.Services
             return Oldest(items);
         }
 
-        // Approved or pending-fulfillment RFs that no longer have any shortage.
+        // Approved or pending-fulfillment RFs that have zero remaining shortage.
         private static List<InboxItem> ReadyForIssuance()
         {
-            var withShortage = new HashSet<int>(new PurchasingService().GetRequisitionsWithShortage().Select(r => r.RfId));
             var items = new List<InboxItem>();
-            foreach (var rf in new InventoryService().GetIssuableRequisitions())
+            foreach (var rf in new InventoryService().GetReadyToIssueRequisitions())
             {
-                if (withShortage.Contains(rf.RfId)) continue;
                 items.Add(new InboxItem
                 {
                     Group = InboxGroup.ReadyForIssuance,
@@ -188,18 +198,27 @@ namespace SolarWorldERP.Services
         // Items at or below their reorder point.
         private static List<InboxItem> LowStock()
         {
+            var inv = new InventoryService();
+            var incoming = inv.GetIncomingQtyByItem();
             var items = new List<InboxItem>();
-            foreach (var i in new InventoryService().GetLowStockItems())
+            foreach (var i in inv.GetLowStockItems())
+            {
+                int onTheWay;
+                incoming.TryGetValue(i.ItemId, out onTheWay);
+                string sub = "Available " + i.QtyAvailable + " \u00b7 reorder point " + i.ReorderPoint;
+                if (i.IsScarce) sub += " \u00b7 scarce";
+                if (onTheWay > 0) sub += " \u00b7 " + onTheWay + " incoming";
                 items.Add(new InboxItem
                 {
                     Group = InboxGroup.LowStock,
                     Kind = "Item",
                     Id = i.ItemId,
                     Title = i.ItemName,
-                    Subtitle = "Available " + i.QtyAvailable + " \u00b7 reorder point " + i.ReorderPoint + (i.IsScarce ? " \u00b7 scarce" : ""),
+                    Subtitle = sub,
                     Since = null,
-                    Status = i.IsScarce ? "Scarce" : "Normal"
+                    Status = i.IsScarce ? (onTheWay > 0 ? "ScarceIncoming" : "Scarce") : "Normal"
                 });
+            }
             return items;
         }
 

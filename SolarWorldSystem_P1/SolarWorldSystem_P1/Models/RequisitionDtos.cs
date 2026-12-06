@@ -36,8 +36,10 @@ namespace SolarWorldERP.Models
         public string RfNumber { get; set; }
         public string RequestedBy { get; set; }
         public string ProjectName { get; set; }
+        public string StockTag { get; set; }
         public string Status { get; set; }
         public DateTime DateCreated { get; set; }
+        public DateTime? RequiredDate { get; set; }
         public string CreatedBy { get; set; }
         public string ApprovedBy { get; set; }
         public DateTime? DateApproved { get; set; }

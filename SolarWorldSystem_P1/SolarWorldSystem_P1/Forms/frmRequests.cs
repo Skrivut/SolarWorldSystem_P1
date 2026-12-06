@@ -201,7 +201,9 @@ namespace SolarWorldERP.Forms
             {
                 var doc = _documents.GetRequisitionDocument(rfId);
                 _detail.ShowDocument(doc);
-                _actions.Set("Requests / " + doc.RfNumber, _factory.For(doc));
+                var actions = _factory.For(doc);
+                actions.Insert(0, new ActionDef { Text = "Print", Style = "ghost", Run = () => { _detail.Print(); return false; } });
+                _actions.Set("Requests / " + doc.RfNumber, actions);
             }
             catch (Exception ex)
             {

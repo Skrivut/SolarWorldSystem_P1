@@ -39,5 +39,11 @@ namespace SolarWorldERP.Data
 
         /// <summary>The DeliveryLines table.</summary>
         public Table<DeliveryLine> DeliveryLines { get { return GetTable<DeliveryLine>(); } }
+
+        /// <summary>The SupplierItemPrices (quotations) table.</summary>
+        public Table<SupplierItemPrice> SupplierItemPrices { get { return GetTable<SupplierItemPrice>(); } }
+
+        /// <summary>The IssuanceSlips table.</summary>
+        public Table<IssuanceSlip> IssuanceSlips { get { return GetTable<IssuanceSlip>(); } }
     }
 }

@@ -38,8 +38,12 @@ namespace SolarWorldERP.Forms
                             r => { _requisitions.Reject(id, r); Notice = no + " rejected."; })));
                         list.Add(Act("Return for revision", "ghost", () => AskReason("Return " + no, "What should staff change? They will see this note.",
                             r => { _requisitions.ReturnForRevision(id, r); Notice = no + " returned for revision."; })));
-                        list.Add(Act("Approve", "primary", () => Confirm("Approve " + no + "?",
-                            () => { _requisitions.Approve(id); Notice = no + " approved."; })));
+                        string approveText = doc.HasDraftOrder ? "Approve RF + PO" : "Approve";
+                        string approvePrompt = doc.HasDraftOrder
+                            ? "Approve " + no + " and send its linked purchase order to the supplier?"
+                            : "Approve " + no + "?";
+                        list.Add(Act(approveText, "primary", () => Confirm(approvePrompt,
+                            () => { _requisitions.Approve(id); Notice = doc.HasDraftOrder ? no + " and linked PO approved." : no + " approved."; })));
                     }
                     else if (Permissions.CanCancelRequisition)
                     {
@@ -71,10 +75,31 @@ namespace SolarWorldERP.Forms
                             Notice = reserved > 0 ? reserved + " unit(s) reserved for " + no + "." : "No free stock is available for the shortage of " + no + " yet.";
                             return true;
                         }));
-                    // Only when nothing is short can the items be released.
+                    // Only when nothing is short can the issuance slip be prepared and signed.
                     if (doc.TotalShortage == 0 && Permissions.CanReleaseItems)
-                        list.Add(Act("Confirm release", "primary", () => Confirm("Release the items for " + no + " and deduct them from stock?",
-                            () => { _inventory.IssueRequisition(id); Notice = "Items released for " + no + "."; })));
+                    {
+                        if (doc.IssuanceSlip == null)
+                        {
+                            list.Add(Act("Prepare issuance slip", "ghost", () =>
+                            {
+                                var slip = _inventory.PrepareIssuanceSlip(id);
+                                Notice = "Prepared issuance slip " + slip.IsNumber + " for " + no + ".";
+                                return true;
+                            }));
+                        }
+                        list.Add(Act("Confirm release", "primary", () =>
+                        {
+                            string isNumber = doc.IssuanceSlip != null ? doc.IssuanceSlip.IsNumber : _inventory.PrepareIssuanceSlip(id).IsNumber;
+                            using (var form = new frmIssueSlip(doc, isNumber))
+                            {
+                                if (form.ShowDialog(_owner) != DialogResult.OK) return false;
+                                Notice = "Released " + no + " (" + form.Result.IsNumber + ").";
+                                if (form.Result.ReplenishmentPos.Count > 0)
+                                    Notice += " Drafted replenishment " + string.Join(", ", form.Result.ReplenishmentPos) + ".";
+                                return true;
+                            }
+                        }));
+                    }
                     break;
             }
             return list;

@@ -235,18 +235,30 @@ namespace SolarWorldERP.Forms
             _purpose.SelectedIndexChanged += (s, e) => OnPurposeChanged();
             _rf.SelectedIndexChanged += (s, e) => OnRfChanged();
             _supplier.SelectedIndexChanged += (s, e) => OnSupplierChanged();
+            _item.SelectedIndexChanged += (s, e) => SuggestCost();
             ApplyPurpose();
             OnSupplierChanged();
             RecalcTotal();
 
             if (_prefillItemId.HasValue)
             {
+                // Auto-pick a supplier with a quoted price for this item if available.
+                var prices = _purchasing.GetSupplierPrices().Where(p => p.ItemId == _prefillItemId.Value).ToList();
+                var preferred = prices.OrderByDescending(p => p.IsPreferred).ThenBy(p => p.UnitCost).FirstOrDefault();
+                if (preferred != null)
+                {
+                    int supIdx = _suppliers.FindIndex(s => s.SupplierId == preferred.SupplierId);
+                    if (supIdx >= 0) _supplier.SelectedIndex = supIdx;
+                }
+
                 int index = _itemChoices.FindIndex(c => c.Item.ItemId == _prefillItemId.Value);
                 if (index >= 0)
                 {
                     _item.SelectedIndex = index;
-                    _qty.Value = Math.Min(_qty.Maximum, Math.Max(_qty.Minimum, _prefillQty));
-                    AddItem();
+                    int qty = Math.Max(1, _prefillQty);
+                    decimal? cost = preferred != null ? (decimal?)preferred.UnitCost : null;
+                    AddRow(_itemChoices[index].Item.ItemId, _itemChoices[index].Text, qty, cost, 0);
+                    RecalcTotal();
                 }
             }
         }
@@ -299,7 +311,14 @@ namespace SolarWorldERP.Forms
             bool reset = p == PurposeShortage || _lastPurpose == PurposeShortage || p == PurposeLowStock || _lastPurpose == PurposeLowStock;
             if (reset && _grid.Rows.Count > 0) _grid.Rows.Clear();
             if (low != null)
-                foreach (var l in low) AddRow(l.ItemId, l.Text, l.Qty, null, 0);
+            {
+                var sup = _supplier.SelectedItem as Supplier;
+                foreach (var l in low)
+                {
+                    decimal? suggested = sup == null ? null : _purchasing.GetSuggestedUnitCost(sup.SupplierId, l.ItemId);
+                    AddRow(l.ItemId, l.Text, l.Qty, suggested, 0);
+                }
+            }
             RecalcTotal();
 
             _lastPurpose = p;
@@ -345,8 +364,21 @@ namespace SolarWorldERP.Forms
             try
             {
                 _grid.Rows.Clear();
+                var sup = _supplier.SelectedItem as Supplier;
+                var itemsById = _itemChoices.ToDictionary(c => c.Item.ItemId, c => c.Item);
                 foreach (var line in _purchasing.GetShortageLines(choice.Rf.RfId))
-                    AddRow(line.ItemId, line.ItemCode + " - " + line.ItemName, line.QtyShort, null, line.QtyShort);
+                {
+                    Item item;
+                    int qty = line.QtyShort;
+                    int max = line.QtyShort;
+                    if (itemsById.TryGetValue(line.ItemId, out item) && item.IsScarce && item.MaxStockLevel > 0)
+                    {
+                        qty = Math.Max(line.QtyShort, item.MaxStockLevel - item.QtyOnHand);
+                        max = Math.Max(line.QtyShort, item.MaxStockLevel);
+                    }
+                    decimal? suggested = sup == null ? null : _purchasing.GetSuggestedUnitCost(sup.SupplierId, line.ItemId);
+                    AddRow(line.ItemId, line.ItemCode + " - " + line.ItemName, qty, suggested, max);
+                }
                 RecalcTotal();
             }
             catch (Exception ex)
@@ -360,6 +392,34 @@ namespace SolarWorldERP.Forms
             if (_loading) return;
             var supplier = _supplier.SelectedItem as Supplier;
             _address.Text = supplier == null ? "" : (supplier.Address ?? "");
+            SuggestCost();
+            // Fill any blank unit-cost cells in the grid from this supplier's price list.
+            if (supplier != null)
+            {
+                foreach (DataGridViewRow row in _grid.Rows)
+                {
+                    var tag = (LineTag)row.Tag;
+                    decimal? existing;
+                    if (TryCost(Convert.ToString(row.Cells[2].Value), out existing) && existing.HasValue) continue;
+                    var suggested = _purchasing.GetSuggestedUnitCost(supplier.SupplierId, tag.ItemId);
+                    if (suggested.HasValue)
+                    {
+                        row.Cells[2].Value = suggested.Value.ToString("0.00");
+                        RecalcRow(row);
+                    }
+                }
+                RecalcTotal();
+            }
+        }
+
+        private void SuggestCost()
+        {
+            if (_loading) return;
+            var supplier = _supplier.SelectedItem as Supplier;
+            var choice = _item.SelectedItem as ItemChoice;
+            if (supplier == null || choice == null) return;
+            var suggested = _purchasing.GetSuggestedUnitCost(supplier.SupplierId, choice.Item.ItemId);
+            if (suggested.HasValue) _cost.Text = suggested.Value.ToString("0.00");
         }
 
         private void NewSupplier()
@@ -484,7 +544,7 @@ namespace SolarWorldERP.Forms
                 string name = Convert.ToString(row.Cells[0].Value);
                 int q;
                 if (!int.TryParse(Convert.ToString(row.Cells[1].Value), out q) || q <= 0) { Warn("Check the quantity of " + name + "."); return; }
-                if (tag.Max > 0 && q > tag.Max) { Warn(name + " is short by only " + tag.Max + ", so the quantity cannot be more than that."); return; }
+                if (tag.Max > 0 && q > tag.Max) { Warn(name + " cannot exceed " + tag.Max + " units."); return; }
                 decimal? c;
                 if (!TryCost(Convert.ToString(row.Cells[2].Value), out c)) { Warn("Check the unit cost of " + name + "."); return; }
                 if (!c.HasValue || c.Value <= 0) { Warn("Enter the unit cost of " + name + ". Every item needs a price above zero."); return; }

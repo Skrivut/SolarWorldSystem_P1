@@ -30,8 +30,31 @@ namespace SolarWorldERP.Services
         public int Outstanding { get { return Ordered - Received; } }
         /// <summary>Sum of quantity x unit cost for the lines that have a cost. Null when no line has one.</summary>
         public decimal? TotalCost { get; set; }
-        /// <summary>The database has no supplier-payment column yet, so this stays a placeholder until Part 4D.</summary>
-        public string PaymentText { get { return "Payment: not tracked yet"; } }
+        public string PaymentStatus { get; set; }
+        public string PaymentText
+        {
+            get
+            {
+                switch (PaymentStatus)
+                {
+                    case "Paid": return "Payment: paid (manual)";
+                    case "Unpaid": return "Payment: unpaid (manual)";
+                    default: return "Payment: not due yet";
+                }
+            }
+        }
+    }
+
+    /// <summary>Issuance slip info for a requisition document.</summary>
+    public class DocIssuanceSlip
+    {
+        public string IsNumber { get; set; }
+        public string Status { get; set; }
+        public string PreparedBy { get; set; }
+        public DateTime DatePrepared { get; set; }
+        public string SignedBy { get; set; }
+        public DateTime? DateSigned { get; set; }
+        public string Remarks { get; set; }
     }
 
     /// <summary>One step in the activity timeline of a requisition.</summary>
@@ -52,13 +75,16 @@ namespace SolarWorldERP.Services
         public string Status { get; set; }
         public string StockTag { get; set; }
         public DateTime DateCreated { get; set; }
+        public DateTime? RequiredDate { get; set; }
         public string Remarks { get; set; }
+        public DocIssuanceSlip IssuanceSlip { get; set; }
         public List<DocLine> Lines { get; set; }
         public List<DocOrder> Orders { get; set; }
         public List<DocEvent> Events { get; set; }
 
         public int TotalReserved { get { return Lines.Sum(l => l.Reserved); } }
         public int TotalShortage { get { return Lines.Sum(l => l.Shortage); } }
+        public bool HasDraftOrder { get { return Orders != null && Orders.Any(o => o.Status == "Draft" || o.Status == "PendingApproval"); } }
     }
 
     /// <summary>
@@ -129,6 +155,7 @@ namespace SolarWorldERP.Services
                 var deliveries = poIds.Count == 0
                     ? new List<Delivery>()
                     : db.Deliveries.Where(d => poIds.Contains(d.PurchaseOrderId)).ToList();
+                var slip = db.IssuanceSlips.FirstOrDefault(s => s.RfId == rfId);
 
                 var orders = new List<DocOrder>();
                 foreach (var po in pos)
@@ -143,6 +170,7 @@ namespace SolarWorldERP.Services
                         PoNumber = po.PoNumber,
                         SupplierName = supplier,
                         Status = po.Status,
+                        PaymentStatus = po.PaymentStatus,
                         Ordered = mine.Sum(l => l.QtyOrdered),
                         Received = mine.Sum(l => l.QtyReceived),
                         TotalCost = costed.Count == 0 ? (decimal?)null : costed.Sum(l => l.QtyOrdered * l.UnitCost.Value)
@@ -158,16 +186,27 @@ namespace SolarWorldERP.Services
                     Status = rf.Status,
                     StockTag = rf.StockTag,
                     DateCreated = rf.DateCreated,
+                    RequiredDate = rf.RequiredDate,
                     Remarks = rf.Remarks,
+                    IssuanceSlip = slip == null ? null : new DocIssuanceSlip
+                    {
+                        IsNumber = slip.IsNumber,
+                        Status = slip.Status,
+                        PreparedBy = slip.PreparedBy,
+                        DatePrepared = slip.DatePrepared,
+                        SignedBy = slip.SignedBy,
+                        DateSigned = slip.DateSigned,
+                        Remarks = slip.Remarks
+                    },
                     Lines = lines,
                     Orders = orders,
-                    Events = BuildTimeline(rf, pos, deliveries)
+                    Events = BuildTimeline(rf, pos, deliveries, slip)
                 };
             }
         }
 
         // Builds the timeline from the dates and names that are already saved.
-        private static List<DocEvent> BuildTimeline(Requisition rf, List<PurchaseOrder> pos, List<Delivery> deliveries)
+        private static List<DocEvent> BuildTimeline(Requisition rf, List<PurchaseOrder> pos, List<Delivery> deliveries, IssuanceSlip slip)
         {
             var events = new List<DocEvent>();
             events.Add(new DocEvent { When = rf.DateCreated, Actor = Who(rf.CreatedBy ?? rf.RequestedBy), Text = "Submitted requisition" });
@@ -184,14 +223,16 @@ namespace SolarWorldERP.Services
 
             foreach (var po in pos)
             {
-                events.Add(new DocEvent { When = po.DateCreated, Actor = Who(po.CreatedBy), Text = "Created " + po.PoNumber });
+                events.Add(new DocEvent { When = po.DateCreated, Actor = Who(po.CreatedBy), Text = "Drafted " + po.PoNumber });
                 if (po.DateApproved.HasValue)
                     events.Add(new DocEvent
                     {
                         When = po.DateApproved.Value,
                         Actor = Who(po.ApprovedBy),
-                        Text = (po.Status == "Cancelled" ? "Rejected " : "Approved ") + po.PoNumber
+                        Text = (po.Status == "Cancelled" ? "Rejected " : "Approved ") + po.PoNumber + (po.Status != "Cancelled" ? " and sent to supplier" : "")
                     });
+                if (po.DatePaid.HasValue)
+                    events.Add(new DocEvent { When = po.DatePaid.Value, Actor = Who(po.PaidBy), Text = "Marked " + po.PoNumber + " supplier payment as paid" });
                 if (po.DateClosed.HasValue)
                     events.Add(new DocEvent { When = po.DateClosed.Value, Actor = "System", Text = "Closed " + po.PoNumber + " (fully received)" });
 
@@ -215,6 +256,14 @@ namespace SolarWorldERP.Services
                         });
                 }
             }
+
+            if (slip != null)
+            {
+                events.Add(new DocEvent { When = slip.DatePrepared, Actor = Who(slip.PreparedBy), Text = "Prepared issuance slip " + slip.IsNumber });
+                if (slip.DateSigned.HasValue)
+                    events.Add(new DocEvent { When = slip.DateSigned.Value, Actor = Who(slip.SignedBy), Text = "Signed " + slip.IsNumber + "; stock deducted & RF closed" });
+            }
+
             return events.OrderBy(e => e.When).ToList();
         }
 

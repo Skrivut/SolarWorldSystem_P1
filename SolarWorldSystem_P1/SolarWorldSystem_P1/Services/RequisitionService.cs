@@ -31,6 +31,7 @@ namespace SolarWorldERP.Services
     {
         public string RfNumber { get; set; }
         public List<SubmitResultLine> Lines { get; set; }
+        public string DraftPoNumber { get; set; }
 
         /// <summary>True if at least one line could not be fully reserved.</summary>
         public bool HasShortage { get { return Lines.Any(l => l.Shortage > 0); } }
@@ -43,19 +44,27 @@ namespace SolarWorldERP.Services
     /// </summary>
     public class RequisitionService
     {
-        /// <summary>A requisition is for project use, so it only counts stock tagged "Project".</summary>
+        /// <summary>A requisition defaults to Project stock, or ForSale for retail orders.</summary>
         public const string ProjectTag = "Project";
+        public const string ForSaleTag = "ForSale";
 
         // ------------------------------------------------------------------
         //  Reading data
         // ------------------------------------------------------------------
 
-        /// <summary>Items that can be requested on an RF (project-tagged only), sorted by name. Fills the item drop-down.</summary>
+        /// <summary>Items that can be requested on a Project RF, sorted by name.</summary>
         public List<Item> GetRequestableItems()
         {
+            return GetRequestableItems(ProjectTag);
+        }
+
+        /// <summary>Items that can be requested for the chosen stock tag ("Project" or "ForSale"), sorted by name.</summary>
+        public List<Item> GetRequestableItems(string stockTag)
+        {
+            string tag = stockTag == ForSaleTag ? ForSaleTag : ProjectTag;
             using (var db = new ErpDataContext())
             {
-                return db.Items.Where(i => i.StockTag == ProjectTag)
+                return db.Items.Where(i => i.StockTag == tag)
                                .OrderBy(i => i.ItemName).ToList();
             }
         }
@@ -113,8 +122,10 @@ namespace SolarWorldERP.Services
                     RfNumber = rf.RfNumber,
                     RequestedBy = rf.RequestedBy,
                     ProjectName = rf.ProjectName,
+                    StockTag = rf.StockTag,
                     Status = rf.Status,
                     DateCreated = rf.DateCreated,
+                    RequiredDate = rf.RequiredDate,
                     CreatedBy = rf.CreatedBy,
                     ApprovedBy = rf.ApprovedBy,
                     DateApproved = rf.DateApproved,
@@ -134,37 +145,52 @@ namespace SolarWorldERP.Services
         /// </summary>
         public SubmitResult Submit(string requestedBy, string projectName, List<SubmitLine> lines)
         {
+            return Submit(requestedBy, projectName, ProjectTag, null, lines);
+        }
+
+        /// <summary>
+        /// Creates a new RF, checks usable stock with matching tag, reserves what is available,
+        /// and automatically drafts a PO for any shortage (scarce items ordered in bulk up to max level).
+        /// </summary>
+        public SubmitResult Submit(string requestedBy, string projectName, string stockTag, DateTime? requiredDate, List<SubmitLine> lines)
+        {
             RequireRole("Staff", "Owner");
             ValidateInput(requestedBy, projectName, lines);
+            string tag = stockTag == ForSaleTag ? ForSaleTag : ProjectTag;
 
             return InTransaction(db =>
             {
-                // RF number looks like RF-2026-0001: year plus a running count for that year.
-                string prefix = "RF-" + DateTime.Now.Year + "-";
-                int next = db.Requisitions.Count(r => r.RfNumber.StartsWith(prefix)) + 1;
-
                 var rf = new Requisition
                 {
-                    RfNumber = prefix + next.ToString("D4"),
+                    RfNumber = NextRfNumber(db),
                     RequestedBy = requestedBy.Trim(),
                     ProjectName = projectName.Trim(),
-                    StockTag = ProjectTag,
+                    StockTag = tag,
                     Status = RfStatus.Submitted.ToString(),
                     DateCreated = DateTime.Now,
+                    RequiredDate = requiredDate.HasValue ? (DateTime?)requiredDate.Value.Date : null,
                     CreatedBy = Session.UserName
                 };
                 db.Requisitions.InsertOnSubmit(rf);
                 db.SubmitChanges();   // saves now so the database gives us rf.RfId
 
-                return ReserveLines(db, rf, lines);
+                var result = ReserveLines(db, rf, tag, lines);
+                db.SubmitChanges();
+                result.DraftPoNumber = DraftShortagePoIfNeeded(db, rf);
+                return result;
             });
+        }
+
+        public SubmitResult Resubmit(int rfId, string requestedBy, string projectName, List<SubmitLine> lines)
+        {
+            return Resubmit(rfId, requestedBy, projectName, null, null, lines);
         }
 
         /// <summary>
         /// Staff fixes an RF the owner returned and sends it again. The old lines are replaced,
-        /// stock is checked and reserved again, and the status goes back to Submitted.
+        /// stock is checked and reserved again, any shortage drafts a PO, and the status goes back to Submitted.
         /// </summary>
-        public SubmitResult Resubmit(int rfId, string requestedBy, string projectName, List<SubmitLine> lines)
+        public SubmitResult Resubmit(int rfId, string requestedBy, string projectName, string stockTag, DateTime? requiredDate, List<SubmitLine> lines)
         {
             RequireRole("Staff", "Owner");
             ValidateInput(requestedBy, projectName, lines);
@@ -172,6 +198,7 @@ namespace SolarWorldERP.Services
             return InTransaction(db =>
             {
                 var rf = GetRfForChange(db, rfId, RfStatus.ReturnedForRevision);
+                string tag = string.IsNullOrWhiteSpace(stockTag) ? rf.StockTag : (stockTag == ForSaleTag ? ForSaleTag : ProjectTag);
 
                 // The reservation was already released when the RF was returned,
                 // so the old lines hold no stock and can simply be replaced.
@@ -179,14 +206,21 @@ namespace SolarWorldERP.Services
 
                 rf.RequestedBy = requestedBy.Trim();
                 rf.ProjectName = projectName.Trim();
+                rf.StockTag = tag;
+                if (requiredDate.HasValue) rf.RequiredDate = requiredDate.Value.Date;
                 rf.Status = RfStatus.Submitted.ToString();
                 rf.Remarks = null;
+                rf.ApprovedBy = null;
+                rf.DateApproved = null;
 
-                return ReserveLines(db, rf, lines);
+                var result = ReserveLines(db, rf, tag, lines);
+                db.SubmitChanges();
+                result.DraftPoNumber = DraftShortagePoIfNeeded(db, rf);
+                return result;
             });
         }
 
-        /// <summary>Staff (or owner) cancels an RF that is still Submitted or ReturnedForRevision. Reserved stock is released.</summary>
+        /// <summary>Staff (or owner) cancels an RF that is still Submitted or ReturnedForRevision. Reserved stock and draft POs are released.</summary>
         public void Cancel(int rfId)
         {
             RequireRole("Staff", "Owner");
@@ -195,6 +229,7 @@ namespace SolarWorldERP.Services
             {
                 var rf = GetRfForChange(db, rfId, RfStatus.Submitted, RfStatus.ReturnedForRevision);
                 ReleaseReservation(db, rfId);
+                DiscardDraftPos(db, rfId, "Discarded when " + rf.RfNumber + " was cancelled.");
                 rf.Status = RfStatus.Cancelled.ToString();
                 rf.Remarks = "Cancelled by " + Session.UserName;
             });
@@ -204,7 +239,10 @@ namespace SolarWorldERP.Services
         //  Owner actions
         // ------------------------------------------------------------------
 
-        /// <summary>Owner approves a Submitted RF. Records who approved and when. Reserved stock stays reserved.</summary>
+        /// <summary>
+        /// Owner approves a Submitted RF (and any linked Draft PO in one decision).
+        /// If a PO is approved, it is sent to the supplier, a pickup task is created, and the RF moves to PendingFulfillment.
+        /// </summary>
         public void Approve(int rfId)
         {
             RequireRole("Owner");
@@ -212,13 +250,35 @@ namespace SolarWorldERP.Services
             InTransactionVoid(db =>
             {
                 var rf = GetRfForChange(db, rfId, RfStatus.Submitted);
-                rf.Status = RfStatus.Approved.ToString();
                 rf.ApprovedBy = Session.UserName;
                 rf.DateApproved = DateTime.Now;
+
+                var draftPos = db.PurchaseOrders
+                    .Where(o => o.RfId == rfId && (o.Status == "Draft" || o.Status == "PendingApproval"))
+                    .ToList();
+
+                bool hasPo = false;
+                foreach (var po in draftPos)
+                {
+                    var supplier = db.Suppliers.Single(s => s.SupplierId == po.SupplierId);
+                    if (string.IsNullOrWhiteSpace(supplier.Address))
+                        throw new InvalidOperationException("Supplier " + supplier.SupplierName + " has no pickup address. Add it in Purchasing > Suppliers first.");
+
+                    po.Status = "Ordered";
+                    po.ApprovedBy = Session.UserName;
+                    po.DateApproved = DateTime.Now;
+                    if (string.IsNullOrEmpty(po.PaymentStatus) || po.PaymentStatus == "NotDue")
+                        po.PaymentStatus = "Unpaid";
+                    DeliveryService.NewPickupTask(db, po, supplier.Address, null);
+                    hasPo = true;
+                }
+
+                bool hasShortage = db.RequisitionItems.Any(l => l.RfId == rfId && l.QtyShortage > 0);
+                rf.Status = (hasPo || hasShortage) ? RfStatus.PendingFulfillment.ToString() : RfStatus.Approved.ToString();
             });
         }
 
-        /// <summary>Owner sends a Submitted RF back to staff with a reason. Reserved stock is released.</summary>
+        /// <summary>Owner sends a Submitted RF back to staff with a reason. Reserved stock and draft POs are released.</summary>
         public void ReturnForRevision(int rfId, string remarks)
         {
             RequireRole("Owner");
@@ -228,12 +288,15 @@ namespace SolarWorldERP.Services
             {
                 var rf = GetRfForChange(db, rfId, RfStatus.Submitted);
                 ReleaseReservation(db, rfId);
+                DiscardDraftPos(db, rfId, "Discarded when " + rf.RfNumber + " was returned for revision.");
                 rf.Status = RfStatus.ReturnedForRevision.ToString();
+                rf.ApprovedBy = Session.UserName;
+                rf.DateApproved = DateTime.Now;
                 rf.Remarks = remarks.Trim();
             });
         }
 
-        /// <summary>Owner rejects a Submitted RF with a reason. It becomes Cancelled and reserved stock is released.</summary>
+        /// <summary>Owner rejects a Submitted RF with a reason. It becomes Cancelled and reserved stock and draft POs are released.</summary>
         public void Reject(int rfId, string remarks)
         {
             RequireRole("Owner");
@@ -243,7 +306,10 @@ namespace SolarWorldERP.Services
             {
                 var rf = GetRfForChange(db, rfId, RfStatus.Submitted);
                 ReleaseReservation(db, rfId);
+                DiscardDraftPos(db, rfId, "Discarded when " + rf.RfNumber + " was rejected.");
                 rf.Status = RfStatus.Cancelled.ToString();
+                rf.ApprovedBy = Session.UserName;
+                rf.DateApproved = DateTime.Now;
                 rf.Remarks = "Rejected by owner: " + remarks.Trim();
             });
         }
@@ -381,15 +447,15 @@ namespace SolarWorldERP.Services
         /// The stock check. For each line: usable stock = on hand minus reserved. Reserve as much as is
         /// usable (up to the quantity asked), save the line, and record the rest as a shortage.
         /// </summary>
-        private static SubmitResult ReserveLines(ErpDataContext db, Requisition rf, List<SubmitLine> lines)
+        private static SubmitResult ReserveLines(ErpDataContext db, Requisition rf, string expectedTag, List<SubmitLine> lines)
         {
             var result = new SubmitResult { RfNumber = rf.RfNumber, Lines = new List<SubmitResultLine>() };
 
             foreach (var line in lines)
             {
                 var item = db.Items.Single(i => i.ItemId == line.ItemId);
-                if (item.StockTag != ProjectTag)
-                    throw new InvalidOperationException(item.ItemName + " is not tagged for project use.");
+                if (item.StockTag != expectedTag)
+                    throw new InvalidOperationException(item.ItemName + " does not match this requisition's stock tag (" + expectedTag + ").");
 
                 int available = Math.Max(0, item.QtyOnHand - item.QtyReserved);
                 int reserve = Math.Min(available, line.Qty);
@@ -414,6 +480,52 @@ namespace SolarWorldERP.Services
                 });
             }
             return result;
+        }
+
+        private static string NextRfNumber(ErpDataContext db)
+        {
+            string prefix = "RF-" + DateTime.Now.Year + "-";
+            var last = db.Requisitions.Where(r => r.RfNumber.StartsWith(prefix))
+                                      .Select(r => r.RfNumber).OrderByDescending(n => n).FirstOrDefault();
+            int seq = last == null ? 0 : int.Parse(last.Substring(prefix.Length));
+            return prefix + (seq + 1).ToString("D4");
+        }
+
+        // Drafts a PO for any shortage on the RF: scarce items are ordered in bulk up to MaxStockLevel; others for shortage only.
+        private static string DraftShortagePoIfNeeded(ErpDataContext db, Requisition rf)
+        {
+            var shortLines = db.RequisitionItems.Where(l => l.RfId == rf.RfId && l.QtyShortage > 0).ToList();
+            if (shortLines.Count == 0) return null;
+
+            var openStatuses = new[] { "Draft", "PendingApproval", "Ordered", "PartiallyReceived" };
+            var orderLines = new List<PurchaseLineInput>();
+            foreach (var sl in shortLines)
+            {
+                var item = db.Items.Single(i => i.ItemId == sl.ItemId);
+                int orderQty = sl.QtyShortage;
+                if (item.IsScarce && item.MaxStockLevel > 0)
+                {
+                    int incoming = (from pl in db.PurchaseOrderLines
+                                    join o in db.PurchaseOrders on pl.PurchaseOrderId equals o.PurchaseOrderId
+                                    where pl.ItemId == item.ItemId && openStatuses.Contains(o.Status) && pl.QtyOrdered > pl.QtyReceived
+                                    select (int?)(pl.QtyOrdered - pl.QtyReceived)).Sum() ?? 0;
+                    orderQty = Math.Max(sl.QtyShortage, item.MaxStockLevel - item.QtyOnHand - incoming);
+                }
+                orderLines.Add(new PurchaseLineInput { ItemId = sl.ItemId, Qty = orderQty });
+            }
+
+            var po = PurchasingService.CreateAutoDraftPo(db, rf.RfId, "Draft", "Covers shortage of " + rf.RfNumber, orderLines);
+            return po == null ? null : po.PoNumber;
+        }
+
+        private static void DiscardDraftPos(ErpDataContext db, int rfId, string reason)
+        {
+            var drafts = db.PurchaseOrders.Where(o => o.RfId == rfId && (o.Status == "Draft" || o.Status == "PendingApproval")).ToList();
+            foreach (var po in drafts)
+            {
+                po.Status = "Cancelled";
+                po.Remarks = reason.Length <= 255 ? reason : reason.Substring(0, 255);
+            }
         }
 
         /// <summary>

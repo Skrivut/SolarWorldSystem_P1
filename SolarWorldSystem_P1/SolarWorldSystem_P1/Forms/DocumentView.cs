@@ -60,6 +60,13 @@ namespace SolarWorldERP.Forms
             AutoScrollPosition = new Point(0, 0);
         }
 
+        /// <summary>Opens a print preview of the currently displayed requisition document.</summary>
+        public void Print()
+        {
+            if (!_paper.Visible || _paper.Width <= 0 || _paper.Height <= 0) return;
+            PaperPrint.Preview(this, _paper, "Requisition Form");
+        }
+
         // Centers the paper and gives it a comfortable width.
         private void Arrange()
         {
@@ -147,10 +154,12 @@ namespace SolarWorldERP.Forms
             }
 
             // ----- Details -----
-            string[] labels = { "Requested by", "Project", "Created", "Stock rule" };
+            string[] labels = { "Requested by", "Purpose", _doc.RequiredDate.HasValue ? "Required date" : "Created", "Stock rule" };
             string[] values =
             {
-                _doc.RequestedBy, _doc.ProjectName, _doc.DateCreated.ToString("d MMM yyyy"),
+                _doc.RequestedBy,
+                _doc.ProjectName,
+                (_doc.RequiredDate ?? _doc.DateCreated).ToString("d MMM yyyy"),
                 _doc.StockTag == "ForSale" ? "For-sale stock only" : "Project stock only"
             };
             for (int i = 0; i < 4; i++)
@@ -215,7 +224,30 @@ namespace SolarWorldERP.Forms
                 Txt(g, draw, "All items are reserved. No shortage.", Theme.Bold, Theme.Green, Pad + 16, y + 15, iw - 32);
                 y += 48;
             }
-            y += 26;
+            y += 20;
+
+            // ----- Issuance slip -----
+            if (_doc.IssuanceSlip != null)
+            {
+                bool signed = _doc.IssuanceSlip.Status == "Signed";
+                Box(g, draw, Pad, y, iw, 64, Color.White, true);
+                Txt(g, draw, "Issuance slip " + _doc.IssuanceSlip.IsNumber, Theme.Bold, Theme.Ink, Pad + 16, y + 12, iw - 220);
+                string slipSub = signed
+                    ? "Signed by " + (_doc.IssuanceSlip.SignedBy ?? _doc.RequestedBy) + (_doc.IssuanceSlip.DateSigned.HasValue ? " on " + _doc.IssuanceSlip.DateSigned.Value.ToString("d MMM yyyy HH:mm") : "") + "  \u00b7  stock deducted"
+                    : "Prepared by " + _doc.IssuanceSlip.PreparedBy + "  \u00b7  awaiting requester signature";
+                Txt(g, draw, slipSub, Theme.Small, Theme.Muted, Pad + 16, y + 36, iw - 220);
+                Chip(g, draw, signed ? "Signed \u00b7 closed" : "Awaiting signature", Pad + iw - 14, y + 21, signed ? "ok" : "warn", true);
+                y += 78;
+            }
+            else if ((_doc.Status == "Approved" || _doc.Status == "PendingFulfillment") && _doc.TotalShortage == 0)
+            {
+                Box(g, draw, Pad, y, iw, 58, Color.White, true);
+                Txt(g, draw, "Issuance slip", Theme.Bold, Theme.Ink, Pad + 16, y + 10, iw - 180);
+                Txt(g, draw, "All items reserved. Prepare issuance slip or confirm signed release.", Theme.Small, Theme.Muted, Pad + 16, y + 32, iw - 180);
+                Chip(g, draw, "Ready for release", Pad + iw - 14, y + 18, "ok", true);
+                y += 72;
+            }
+            y += 6;
 
             // ----- Linked purchase orders -----
             Txt(g, draw, "Linked purchase orders", Theme.Bold, Theme.Ink, Pad, y, iw);
@@ -235,7 +267,8 @@ namespace SolarWorldERP.Forms
                 string poText, poKind;
                 PoStatus(o, out poText, out poKind);
                 Chip(g, draw, poText, Pad + iw - 14, y + 10, poKind, true);
-                Chip(g, draw, o.PaymentText, Pad + iw - 14, y + 36, "neu", true);
+                string payKind = o.PaymentStatus == "Paid" ? "ok" : o.PaymentStatus == "Unpaid" ? "warn" : "neu";
+                Chip(g, draw, o.PaymentText, Pad + iw - 14, y + 36, payKind, true);
                 y += 76;
             }
             y += 12;

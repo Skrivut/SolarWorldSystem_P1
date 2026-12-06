@@ -53,6 +53,12 @@ namespace SolarWorldERP.Forms
             AutoScrollPosition = new Point(0, 0);
         }
 
+        public void Print()
+        {
+            if (!_paper.Visible || _paper.Width <= 0 || _paper.Height <= 0) return;
+            PaperPrint.Preview(this, _paper, "Purchase Order");
+        }
+
         private void Arrange()
         {
             if (!_paper.Visible) return;
@@ -207,12 +213,38 @@ namespace SolarWorldERP.Forms
             }
             y += 12;
 
-            // ----- Payment (placeholder until the database tracks it) -----
-            PaperDraw.Txt(g, draw, "Supplier payment", Theme.Bold, Theme.Ink, Pad, y, iw);
+            // ----- Supplier quotations -----
+            if (_doc.Quotations != null && _doc.Quotations.Count > 0)
+            {
+                PaperDraw.Txt(g, draw, "Supplier quotations", Theme.Bold, Theme.Ink, Pad, y, iw);
+                y += 26;
+                foreach (var q in _doc.Quotations)
+                {
+                    PaperDraw.Line(g, draw, Pad, W - Pad, y);
+                    PaperDraw.Txt(g, draw, q.SupplierName, q.IsSelected ? Theme.Bold : Theme.Body, Theme.Ink, Pad, y + 9, iw - 240);
+                    PaperDraw.RightTxt(g, draw, "PHP " + q.TotalQuoted.ToString("N2") + (q.IsComplete ? "" : " (partial)"),
+                                       q.IsSelected ? Theme.Bold : Theme.Body, Theme.Ink, W - Pad - (q.IsSelected ? 96 : 0), y + 9, 200);
+                    if (q.IsSelected)
+                        PaperDraw.Chip(g, draw, "Selected", W - Pad, y + 7, "ok", true);
+                    y += 36;
+                }
+                PaperDraw.Line(g, draw, Pad, W - Pad, y);
+                y += 18;
+            }
+
+            // ----- Supplier payment (manual, outside the system) -----
+            PaperDraw.Txt(g, draw, "Supplier payment (manual, outside the system)", Theme.Bold, Theme.Ink, Pad, y, iw);
             y += 26;
             PaperDraw.Box(g, draw, Pad, y, iw, 48, Color.White, true);
-            PaperDraw.Txt(g, draw, "The owner pays the supplier manually, outside the system.", Theme.Small, Theme.Muted, Pad + 16, y + 16, iw - 200);
-            PaperDraw.Chip(g, draw, "Not tracked yet", Pad + iw - 14, y + 13, "neu", true);
+            string payDesc = _doc.PaymentStatus == "Paid"
+                ? "Marked paid by " + (_doc.PaidBy ?? "Owner") + (_doc.DatePaid.HasValue ? " on " + _doc.DatePaid.Value.ToString("d MMM yyyy HH:mm") : "") + "."
+                : _doc.PaymentStatus == "Unpaid"
+                    ? "The owner records payment here after paying the supplier."
+                    : "Payment is not due until the owner approves this order.";
+            string payChip = _doc.PaymentStatus == "Paid" ? "Paid (manual)" : _doc.PaymentStatus == "Unpaid" ? "Unpaid (manual)" : "Not due yet";
+            string payKind = _doc.PaymentStatus == "Paid" ? "ok" : _doc.PaymentStatus == "Unpaid" ? "warn" : "neu";
+            PaperDraw.Txt(g, draw, payDesc, Theme.Small, Theme.Muted, Pad + 16, y + 16, iw - 180);
+            PaperDraw.Chip(g, draw, payChip, Pad + iw - 14, y + 13, payKind, true);
             y += 72;
 
             // ----- Activity -----
@@ -328,6 +360,32 @@ namespace SolarWorldERP.Forms
                                       TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
             return w;
+        }
+    }
+
+    internal static class PaperPrint
+    {
+        public static void Preview(IWin32Window owner, Control paper, string title)
+        {
+            using (var bmp = new Bitmap(paper.Width, paper.Height))
+            using (var pd = new System.Drawing.Printing.PrintDocument())
+            using (var dlg = new PrintPreviewDialog())
+            {
+                paper.DrawToBitmap(bmp, new Rectangle(0, 0, paper.Width, paper.Height));
+                pd.DocumentName = title;
+                pd.PrintPage += (s, e) =>
+                {
+                    var m = e.MarginBounds;
+                    float scale = Math.Min((float)m.Width / bmp.Width, (float)m.Height / bmp.Height);
+                    int w = (int)(bmp.Width * scale);
+                    int h = (int)(bmp.Height * scale);
+                    e.Graphics.DrawImage(bmp, m.Left, m.Top, w, h);
+                };
+                dlg.Document = pd;
+                dlg.Width = 900;
+                dlg.Height = 700;
+                dlg.ShowDialog(owner);
+            }
         }
     }
 }
