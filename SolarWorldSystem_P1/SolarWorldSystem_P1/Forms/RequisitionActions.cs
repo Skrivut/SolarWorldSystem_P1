@@ -53,17 +53,24 @@ namespace SolarWorldERP.Forms
                     {
                         list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? It will be closed.",
                             () => { _requisitions.Cancel(id); Notice = no + " cancelled."; })));
-                        // The revise form is still the original one, opened as a pop-up.
                         list.Add(Act("Revise & resubmit", "primary", () =>
                         {
-                            using (var form = new frmRequisitionList()) form.ShowDialog(_owner);
-                            return true;
+                            using (var form = new frmNewRequest(id))
+                                return form.ShowDialog(_owner) == DialogResult.OK;
                         }));
                     }
                     break;
 
                 case "Approved":
                 case "PendingFulfillment":
+                    // With a shortage, free stock can be reserved for it as it arrives.
+                    if (doc.TotalShortage > 0 && Permissions.CanReleaseItems)
+                        list.Add(Act("Reserve stock", "ghost", () =>
+                        {
+                            int reserved = _requisitions.ReserveShortage(id);
+                            Notice = reserved > 0 ? reserved + " unit(s) reserved for " + no + "." : "No free stock is available for the shortage of " + no + " yet.";
+                            return true;
+                        }));
                     // Only when nothing is short can the items be released.
                     if (doc.TotalShortage == 0 && Permissions.CanReleaseItems)
                         list.Add(Act("Confirm release", "primary", () => Confirm("Release the items for " + no + " and deduct them from stock?",

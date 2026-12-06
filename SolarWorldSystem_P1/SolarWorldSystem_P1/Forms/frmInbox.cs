@@ -274,8 +274,11 @@ namespace SolarWorldERP.Forms
                 {
                     list.Add(Act("Cancel request", "danger", () => Confirm("Cancel " + no + "? It will be closed.",
                         () => { _requisitions.Cancel(item.Id); _notice = no + " cancelled."; })));
-                    // The revise form lives in Requests, so this button takes you there.
-                    list.Add(Act("Revise & resubmit", "primary", () => { RequestModule("Requests"); return false; }));
+                    list.Add(Act("Revise & resubmit", "primary", () =>
+                    {
+                        using (var form = new frmNewRequest(item.Id))
+                            return form.ShowDialog(this) == DialogResult.OK;
+                    }));
                 }
                 else if (item.Kind == "Delivery" && item.Group == InboxGroup.PendingDeliveries)
                 {
@@ -350,7 +353,7 @@ namespace SolarWorldERP.Forms
         /// <summary>Opens the existing requisition form as a dialog, then refreshes the inbox.</summary>
         private void NewRequest()
         {
-            using (var form = new frmRequisition())
+            using (var form = new frmNewRequest())
                 form.ShowDialog(this);
             Reload();
         }

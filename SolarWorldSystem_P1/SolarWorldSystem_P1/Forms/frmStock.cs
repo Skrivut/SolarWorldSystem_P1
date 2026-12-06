@@ -285,6 +285,16 @@ namespace SolarWorldERP.Forms
     /// </summary>
     internal static class ReplenishHelper
     {
+        /// <summary>
+        /// How much to order for an item: scarce items fill up to their maximum level, other items to twice the reorder point,
+        /// minus the free stock and the stock already on its way. Zero or less means nothing needs ordering.
+        /// </summary>
+        public static int Needed(InventoryItemRow row, int incoming)
+        {
+            int target = (row.IsScarce && row.MaxStockLevel > 0) ? row.MaxStockLevel : row.ReorderPoint * 2;
+            return target - row.QtyAvailable - incoming;
+        }
+
         /// <summary>Returns the id of the draft order that was created, or null if the dialog was cancelled.</summary>
         public static int? Open(IWin32Window owner, int itemId)
         {
@@ -295,8 +305,7 @@ namespace SolarWorldERP.Forms
             int incoming;
             inventory.GetIncomingQtyByItem().TryGetValue(itemId, out incoming);
 
-            int target = (row.IsScarce && row.MaxStockLevel > 0) ? row.MaxStockLevel : row.ReorderPoint * 2;
-            int qty = Math.Max(1, target - row.QtyAvailable - incoming);
+            int qty = Math.Max(1, Needed(row, incoming));
 
             using (var form = new frmNewOrder())
             {

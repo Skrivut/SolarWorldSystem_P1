@@ -97,6 +97,9 @@
     <Compile Include="Forms\frmNewOrder.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\frmNewRequest.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\frmPurchases.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -154,6 +157,7 @@
     <Compile Include="Services\InboxService.cs" />
     <Compile Include="Services\InventoryService.cs" />
     <Compile Include="Services\ItemDocumentService.cs" />
+    <Compile Include="Services\OrderCheckService.cs" />
     <Compile Include="Services\PurchaseDocumentService.cs" />
     <Compile Include="Services\PurchasingService.cs" />
     <Compile Include="Services\RequisitionService.cs" />

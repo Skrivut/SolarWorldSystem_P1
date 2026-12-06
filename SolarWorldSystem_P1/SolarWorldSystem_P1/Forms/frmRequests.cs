@@ -251,7 +251,7 @@ namespace SolarWorldERP.Forms
 
         private void NewRequest()
         {
-            using (var form = new frmRequisition())
+            using (var form = new frmNewRequest())
                 form.ShowDialog(this);
             Reload();
         }

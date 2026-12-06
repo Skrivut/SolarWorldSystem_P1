@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using SolarWorldERP.Data;
 using SolarWorldERP.Helpers;
@@ -37,6 +38,8 @@ namespace SolarWorldERP.Forms
         private List<Supplier> _suppliers = new List<Supplier>();
         private bool _loading;
         private int _lastPurpose;
+        // Positions in the Purpose list
+        private const int PurposeReplenish = 0, PurposeLowStock = 1, PurposeShortage = 2, PurposeOther = 3;
         private int? _prefillItemId;
         private int _prefillQty = 1;
         private List<ItemChoice> _itemChoices = new List<ItemChoice>();
@@ -50,6 +53,7 @@ namespace SolarWorldERP.Forms
         private class LineTag { public int ItemId; public int Max; }
         private class ItemChoice { public Item Item { get; set; } public string Text { get; set; } }
         private class RfChoice { public RfShortageView Rf { get; set; } public string Text { get; set; } }
+        private class LowItem { public int ItemId; public string Text; public int Qty; }
 
         public frmNewOrder()
         {
@@ -84,7 +88,7 @@ namespace SolarWorldERP.Forms
             _purpose.FlatStyle = FlatStyle.Flat;
             _purpose.Location = new Point(28, 90);
             _purpose.Width = 300;
-            _purpose.Items.AddRange(new object[] { "Stock replenishment", "Cover a requisition shortage", "Other (explain below)" });
+            _purpose.Items.AddRange(new object[] { "Stock replenishment", "Restock low-stock items", "Cover a requisition shortage", "Other (explain below)" });
             Controls.Add(_purpose);
 
             _rfLabel.Text = "Requisition with a shortage";
@@ -134,7 +138,7 @@ namespace SolarWorldERP.Forms
 
             Caption("Items", 28, 340, true);
             _addRow.Add(Caption("Qty", 338, 346));
-            _addRow.Add(Caption("Unit cost (PHP, optional)", 418, 346));
+            _addRow.Add(Caption("Unit cost (PHP)", 418, 346));
             _item.DropDownStyle = ComboBoxStyle.DropDownList;
             _item.FlatStyle = FlatStyle.Flat;
             _item.Location = new Point(28, 364);
@@ -263,30 +267,73 @@ namespace SolarWorldERP.Forms
         {
             if (_loading) return;
             int p = _purpose.SelectedIndex;
-            if (p == 1 && _rf.Items.Count == 0)
+
+            if (p == PurposeShortage && _rf.Items.Count == 0)
             {
                 MessageBox.Show(this, "No approved requisition has a shortage right now.", "SolarWorld ERP", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _purpose.SelectedIndex = _lastPurpose;
                 return;
             }
-            // Lines of a shortage order come from the requisition, so switching to or from it starts the list again.
-            if ((p == 1 || _lastPurpose == 1) && _grid.Rows.Count > 0)
+
+            // Restock low-stock items: find the scarce items that need ordering before changing anything.
+            List<LowItem> low = null;
+            if (p == PurposeLowStock)
             {
-                _grid.Rows.Clear();
-                RecalcTotal();
+                try { low = FindLowStock(); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "SolarWorld ERP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    _purpose.SelectedIndex = _lastPurpose;
+                    return;
+                }
+                if (low.Count == 0)
+                {
+                    MessageBox.Show(this, "No scarce item is low on stock right now, or the stock that is already on order covers it.",
+                                    "SolarWorld ERP", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    _purpose.SelectedIndex = _lastPurpose;
+                    return;
+                }
             }
+
+            // Shortage and low-stock orders fill in their own lines, so switching to or from them starts the list again.
+            bool reset = p == PurposeShortage || _lastPurpose == PurposeShortage || p == PurposeLowStock || _lastPurpose == PurposeLowStock;
+            if (reset && _grid.Rows.Count > 0) _grid.Rows.Clear();
+            if (low != null)
+                foreach (var l in low) AddRow(l.ItemId, l.Text, l.Qty, null, 0);
+            RecalcTotal();
+
             _lastPurpose = p;
             ApplyPurpose();
+        }
+
+        // Scarce items at or below their reorder point, with the quantity that fills them up to their maximum level
+        // (the stock that is already on its way is taken into account).
+        private List<LowItem> FindLowStock()
+        {
+            var inventory = new InventoryService();
+            var incoming = inventory.GetIncomingQtyByItem();
+            var result = new List<LowItem>();
+            foreach (var r in inventory.GetItems(null, null, true).Where(x => x.IsScarce).OrderBy(x => x.ItemName))
+            {
+                int onTheWay;
+                incoming.TryGetValue(r.ItemId, out onTheWay);
+                int need = ReplenishHelper.Needed(r, onTheWay);
+                if (need <= 0) continue;
+                result.Add(new LowItem { ItemId = r.ItemId, Text = r.ItemCode + " - " + r.ItemName, Qty = need });
+            }
+            var blocked = new HashSet<int>(new OrderCheckService().FindOpenOrders(result.Select(x => x.ItemId)).Select(h => h.ItemId));
+            result.RemoveAll(x => blocked.Contains(x.ItemId));
+            return result;
         }
 
         private void ApplyPurpose()
         {
             int p = _purpose.SelectedIndex;
-            bool shortage = p == 1;
+            bool shortage = p == PurposeShortage;
             _rfLabel.Visible = shortage;
             _rf.Visible = shortage;
             foreach (var c in _addRow) c.Visible = !shortage;
-            _remarksLabel.Text = p == 2 ? "Reason (required)" : "Remarks (optional)";
+            _remarksLabel.Text = p == PurposeOther ? "Reason (required)" : "Remarks (optional)";
             if (shortage) _rf.SelectedIndex = -1;
         }
 
@@ -343,6 +390,7 @@ namespace SolarWorldERP.Forms
             if (choice == null) { Warn("Choose an item."); return; }
             decimal? cost;
             if (!TryCost(_cost.Text, out cost)) { Warn("The unit cost must be a number that is not negative."); return; }
+            if (!cost.HasValue || cost.Value <= 0) { Warn("Enter the unit cost. Every item needs a price above zero."); return; }
             int qty = (int)_qty.Value;
 
             foreach (DataGridViewRow row in _grid.Rows)
@@ -418,7 +466,7 @@ namespace SolarWorldERP.Forms
             int p = _purpose.SelectedIndex;
             int? rfId = null;
             string rfNumber = null;
-            if (p == 1)
+            if (p == PurposeShortage)
             {
                 var rc = _rf.SelectedItem as RfChoice;
                 if (rc == null) { Warn("Choose the requisition this order covers."); return; }
@@ -427,7 +475,7 @@ namespace SolarWorldERP.Forms
             }
 
             string reason = _remarks.Text.Trim();
-            if (p == 2 && reason.Length == 0) { Warn("Please write why this order is needed."); return; }
+            if (p == PurposeOther && reason.Length == 0) { Warn("Please write why this order is needed."); return; }
 
             var lines = new List<PurchaseLineInput>();
             foreach (DataGridViewRow row in _grid.Rows)
@@ -439,9 +487,32 @@ namespace SolarWorldERP.Forms
                 if (tag.Max > 0 && q > tag.Max) { Warn(name + " is short by only " + tag.Max + ", so the quantity cannot be more than that."); return; }
                 decimal? c;
                 if (!TryCost(Convert.ToString(row.Cells[2].Value), out c)) { Warn("Check the unit cost of " + name + "."); return; }
+                if (!c.HasValue || c.Value <= 0) { Warn("Enter the unit cost of " + name + ". Every item needs a price above zero."); return; }
                 lines.Add(new PurchaseLineInput { ItemId = tag.ItemId, Qty = q, UnitCost = c });
             }
             if (lines.Count == 0) { Warn("Add at least one item."); return; }
+
+            // An item that is already on an open order is not ordered again (orders for a requisition shortage are checked by the service).
+            if (p != PurposeShortage)
+            {
+                List<OpenOrderHit> hits;
+                try { hits = new OrderCheckService().FindOpenOrders(lines.Select(l => l.ItemId)); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "SolarWorld ERP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (hits.Count > 0)
+                {
+                    var sb = new StringBuilder("This order was not saved, because these items are already on an open order:\r\n\r\n");
+                    foreach (var h in hits)
+                        sb.AppendLine(h.ItemName + " is on " + h.PoNumber + " (" + h.StatusText + ", " + h.Outstanding + " outstanding).");
+                    sb.AppendLine();
+                    sb.Append("Finish or cancel that order first, or remove the item from this one.");
+                    Warn(sb.ToString());
+                    return;
+                }
+            }
 
             string address = _address.Text.Trim();
             if (submit && address.Length == 0) { Warn("Type the supplier's pickup address, so the driver knows where to collect the goods."); return; }
@@ -454,7 +525,7 @@ namespace SolarWorldERP.Forms
                     supplier.Address = address;
                 }
                 // The purpose is saved with the order, so anyone can see why it was made.
-                string remarks = p == 0 ? "Stock replenishment" : p == 1 ? "Covers the shortage of " + rfNumber : "Other";
+                string remarks = p == PurposeReplenish ? "Stock replenishment" : p == PurposeLowStock ? "Restock of low-stock items" : p == PurposeShortage ? "Covers the shortage of " + rfNumber : "Other";
                 if (reason.Length > 0) remarks += ": " + reason;
                 DateTime? expected = _expected.Checked ? (DateTime?)_expected.Value.Date : null;
 
